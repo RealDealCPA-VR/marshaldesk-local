@@ -1,0 +1,35 @@
+{
+  "name": "@marshaldesk/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./contract": "./src/contract.ts",
+    "./realtime": "./src/realtime.ts",
+    "./tokens": "./src/tokens.ts",
+    "./ai": "./src/ai.ts",
+    "./chunker": "./src/chunker.ts",
+    "./config": "./src/config.ts",
+    "./storage": "./src/storage.ts",
+    "./publish": "./src/publish.ts",
+    "./prompts": "./src/prompts.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "test:chunker": "tsx src/chunker.test.ts"
+  },
+  "dependencies": {
+    "@orpc/contract": "1.15.4",
+    "jose": "^6.2.12",
+    "zod": "^4.6.5",
+    "@aws-sdk/client-s3": "^3.1146.0",
+    "@aws-sdk/s3-request-presigner": "^3.1146.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3",
+    "tsx": "^4.20.0"
+  }
+}

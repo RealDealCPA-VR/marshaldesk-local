@@ -1,0 +1,272 @@
+// Browser walk-through with headless Chromium: the real UI, signed in, plus the widget
+// embedded on the demo business site (a different origin). Saves screenshots.
+//
+//   BASE_URL=http://localhost:8080 DEMO_URL=http://localhost:8090 SHOTS=./shots pnpm --filter @marshaldesk/e2e ui
+import { mkdirSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { chromium, type Frame, type Page } from "playwright"
+
+const here = dirname(fileURLToPath(import.meta.url))
+const BASE = (process.env.BASE_URL ?? "http://localhost:8080").replace(/\/$/, "")
+const DEMO = (process.env.DEMO_URL ?? "http://localhost:8090").replace(/\/$/, "")
+const MAILPIT = (process.env.MAILPIT_URL ?? "http://localhost:8025").replace(/\/$/, "")
+const SHOTS = process.env.SHOTS ?? join(here, "shots")
+mkdirSync(SHOTS, { recursive: true })
+
+const failures: string[] = []
+const consoleErrors: string[] = []
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+async function step(name: string, fn: () => Promise<void>) {
+  try {
+    await fn()
+    console.log(`PASS  ${name}`)
+  } catch (err) {
+    failures.push(`${name}: ${(err as Error).message.split("\n")[0]}`)
+    console.log(`FAIL  ${name} — ${(err as Error).message.split("\n")[0]}`)
+  }
+}
+
+async function shot(page: Page, name: string) {
+  await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: false })
+}
+
+async function otpFor(email: string) {
+  for (let i = 0; i < 30; i++) {
+    const r = await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:"${email}"`)}`)
+    const m = ((await r.json()) as { messages?: { Subject: string }[] }).messages?.find((x) =>
+      /^\d{6} is your/.test(x.Subject),
+    )
+    if (m) return m.Subject.slice(0, 6)
+    await sleep(1000)
+  }
+  throw new Error("no OTP email")
+}
+
+function watch(page: Page, label: string) {
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(`[${label}] ${msg.text().slice(0, 200)}`)
+  })
+  page.on("pageerror", (err) =>
+    consoleErrors.push(`[${label}] pageerror ${err.message.slice(0, 200)}`),
+  )
+}
+
+async function main() {
+  const browser = await chromium.launch()
+  const desktop = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    colorScheme: "light",
+  })
+  const page = await desktop.newPage()
+  watch(page, "owner")
+  const email = `ui+${Date.now()}@example.com`
+  let workspaceId = ""
+
+  await step("Landing page (desktop + mobile)", async () => {
+    await page.goto(BASE)
+    await page.getByRole("heading", { name: "Stop living in your support inbox." }).waitFor()
+    await sleep(900)
+    await shot(page, "01-landing-desktop")
+    const mobile = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    })
+    const m = await mobile.newPage()
+    watch(m, "mobile")
+    await m.goto(BASE)
+    await m.getByRole("button", { name: "Open menu" }).click()
+    await m.getByRole("link", { name: "Get started" }).waitFor()
+    await shot(m, "02-landing-mobile-nav")
+    await mobile.close()
+  })
+
+  await step("Sign up with email, verify the code, name the business", async () => {
+    await page.goto(`${BASE}/auth/sign-up`)
+    await page.getByLabel("Name").fill("Uma Owner")
+    await page.getByLabel("Email").fill(email)
+    await page.getByLabel("Password", { exact: true }).fill("correct-horse-battery")
+    await shot(page, "03-sign-up")
+    await page.getByRole("button", { name: "Create account" }).click()
+    await page.getByRole("heading", { name: "Check your email" }).waitFor()
+    await shot(page, "04-otp")
+    await page.keyboard.type(await otpFor(email))
+    await page.waitForURL(/\/onboarding/, { timeout: 20_000 })
+    await page.getByLabel("Business name").fill("Northwind Outfitters")
+    await shot(page, "05-onboarding")
+    await page.getByRole("button", { name: "Continue" }).click()
+    await page.waitForURL(/\/dashboard$/, { timeout: 20_000 })
+    await page.getByRole("heading", { name: "Widget" }).waitFor()
+  })
+
+  await step("Home: widget settings with live preview and autosave", async () => {
+    await page.getByLabel("Greeting").fill("Hi! Ask us about orders, shipping or returns.")
+    await page.getByRole("button", { name: "Use #16a34a" }).click()
+    await page.getByText("Saved").waitFor({ timeout: 10_000 })
+    await shot(page, "06-home-widget")
+    await page.reload()
+    await page.getByLabel("Greeting").waitFor()
+    const greeting = await page.getByLabel("Greeting").inputValue()
+    if (!greeting.startsWith("Hi! Ask us"))
+      throw new Error(`greeting did not survive reload: ${greeting}`)
+    workspaceId = (await page.evaluate(() => fetch("/api/v1/workspace").then((r) => r.json()))).id
+  })
+
+  await step("Knowledge base: upload, watch it become ready, preview chunks", async () => {
+    await page.getByRole("tab", { name: "Knowledge base" }).click()
+    await page.waitForURL(/tab=knowledge/)
+    await page
+      .locator('input[type="file"]')
+      .setInputFiles(join(here, "../../scripts/fixtures/northwind-help.md"))
+    await page.getByText("Ready", { exact: true }).waitFor({ timeout: 120_000 })
+    await sleep(600)
+    await shot(page, "07-knowledge-ready")
+    await page.getByRole("button", { name: "Preview chunks" }).first().click()
+    await page.getByText(/Chunk 1 ·/).waitFor()
+    await shot(page, "08-chunks")
+    await page.keyboard.press("Escape")
+    // Suggested questions arrive a few seconds after ingest.
+    for (let i = 0; i < 40; i++) {
+      const ws = await page.evaluate(() => fetch("/api/v1/workspace").then((r) => r.json()))
+      if (ws.suggestedQuestions.length) break
+      await sleep(2000)
+    }
+  })
+
+  await step("Install tab shows a highlighted snippet", async () => {
+    await page.getByRole("tab", { name: "Install" }).click()
+    await page.getByText("Copy snippet").waitFor()
+    await sleep(500)
+    const selected = await page.getByRole("tab", { selected: true }).textContent()
+    if (selected?.trim() !== "Install") throw new Error(`selected tab is "${selected}"`)
+    await shot(page, "09-install")
+  })
+
+  // ---------- The widget on a different origin ----------
+  const visitorCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const site = await visitorCtx.newPage()
+  watch(site, "visitor")
+  let frame: Frame | null = null
+
+  await step("Widget loads on the demo business site and answers from the docs", async () => {
+    await site.goto(`${DEMO}/?ws=${workspaceId}&app=${encodeURIComponent(BASE)}`)
+    const handle = await site.waitForSelector("iframe[title='Chat']", {
+      state: "visible",
+      timeout: 20_000,
+    })
+    frame = await handle.contentFrame()
+    if (!frame) throw new Error("no frame")
+    await sleep(500)
+    await shot(site, "10-demo-site-closed")
+    await frame.getByRole("button", { name: /Chat with/ }).click()
+    await frame
+      .getByRole("button", { name: "How do I reset my password?" })
+      .or(frame.getByPlaceholder("Write a message…"))
+      .first()
+      .waitFor()
+    await sleep(400)
+    await shot(site, "11-widget-open")
+    await frame.getByPlaceholder("Write a message…").fill("How long does standard shipping take?")
+    await frame.getByPlaceholder("Write a message…").press("Enter")
+    await frame
+      .getByText(/business days/)
+      .first()
+      .waitFor({ timeout: 90_000 })
+    await sleep(1500)
+    await shot(site, "12-widget-answer")
+  })
+
+  await step("Inbox: the conversation, visitor details, how the agent handled it", async () => {
+    await page.goto(`${BASE}/dashboard/inbox`)
+    await page
+      .getByRole("button", { name: /Visitor from/ })
+      .first()
+      .click()
+    await page.waitForURL(/c=/)
+    await page.getByText("How the agent handled this").first().click()
+    await page.getByText("Classified as").waitFor()
+    await shot(page, "13-inbox-thread")
+  })
+
+  await step("Ask for a person: waiting; owner reply appears in the widget live", async () => {
+    const f = frame!
+    await f.getByPlaceholder("Write a message…").fill("Can I talk to a real person?")
+    await f.getByPlaceholder("Write a message…").press("Enter")
+    await f.getByText(/connecting you with the team/).waitFor({ timeout: 60_000 })
+    await page.getByText(/Waiting for you/).waitFor({ timeout: 20_000 })
+    await page
+      .getByLabel("Reply", { exact: true })
+      .fill("Hi, this is Uma from the team. How can I help?")
+    await page.keyboard.press("Enter")
+    await f
+      .getByText("Hi, this is Uma from the team.", { exact: false })
+      .waitFor({ timeout: 15_000 })
+    await shot(site, "14-widget-owner-reply")
+    await shot(page, "15-inbox-human")
+  })
+
+  await step("Dark mode dashboard", async () => {
+    const dark = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      colorScheme: "dark",
+      storageState: await desktop.storageState(),
+    })
+    const d = await dark.newPage()
+    watch(d, "dark")
+    await d.goto(`${BASE}/dashboard/inbox`)
+    await d
+      .getByRole("button", { name: /Visitor from/ })
+      .first()
+      .click()
+    await d.waitForURL(/c=/)
+    await d.getByLabel("Reply", { exact: true }).waitFor()
+    await d.getByText("Hi, this is Uma").last().waitFor()
+    await shot(d, "16-inbox-dark")
+    await d.goto(`${BASE}/dashboard?tab=widget`)
+    await d.getByRole("heading", { name: "Widget" }).waitFor()
+    await shot(d, "17-home-dark")
+    await dark.close()
+  })
+
+  await step("Mobile widget fills the screen", async () => {
+    const mobile = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    })
+    const m = await mobile.newPage()
+    await m.goto(`${DEMO}/?ws=${workspaceId}&app=${encodeURIComponent(BASE)}`)
+    const handle = await m.waitForSelector("iframe[title='Chat']", {
+      state: "visible",
+      timeout: 20_000,
+    })
+    const mf = (await handle.contentFrame())!
+    await mf.getByRole("button", { name: /Chat with/ }).tap()
+    await mf.getByPlaceholder(/Write a message/).waitFor()
+    await sleep(400)
+    await shot(m, "18-widget-mobile")
+    await mobile.close()
+  })
+
+  await browser.close()
+  const relevant = consoleErrors.filter(
+    (e) =>
+      !/favicon|Failed to load resource: the server responded with a status of 40[134]/.test(e),
+  )
+  if (relevant.length) console.log(`\nConsole errors:\n${relevant.map((e) => `  ${e}`).join("\n")}`)
+  console.log(`\nScreenshots: ${SHOTS}`)
+  if (failures.length) {
+    console.log(
+      `\n${failures.length} step(s) failed:\n${failures.map((f) => `  - ${f}`).join("\n")}`,
+    )
+    process.exit(1)
+  }
+  console.log("\nAll UI steps passed")
+}
+
+main().catch((err) => {
+  console.error(err)
+  process.exit(1)
+})

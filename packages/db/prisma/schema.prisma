@@ -1,0 +1,300 @@
+// MarshalDesk Local: one database, many workspaces. Isolation lives in code.
+// Every query is scoped by a workspaceId taken from a session or a visitor token.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------- Auth (Better Auth, self-hosted) ----------
+
+model User {
+  id            String    @id
+  name          String
+  email         String    @unique
+  emailVerified Boolean   @default(false)
+  image         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  sessions      Session[]
+  accounts      Account[]
+  member        Member?
+
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+// ---------- Workspace ----------
+
+enum WidgetPosition {
+  left
+  right
+}
+
+model Workspace {
+  id                 String         @id @default(cuid())
+  name               String
+  agentName          String         @default("Agent")
+  greeting           String         @default("Hi there. Ask us anything.")
+  color              String         @default("#18181b")
+  position           WidgetPosition @default(right)
+  agentAvatarKey     String?
+  agentEnabled       Boolean        @default(true)
+  allowedDomains     String[]       @default([])
+  suggestedQuestions String[]       @default([])
+  snippetInstalledAt DateTime?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  members       Member[]
+  visitors      Visitor[]
+  conversations Conversation[]
+  messages      Message[]
+  sources       Source[]
+  chunks        Chunk[]
+  agentTurns    AgentTurn[]
+
+  @@map("workspace")
+}
+
+enum MemberRole {
+  owner
+}
+
+model Member {
+  id          String     @id @default(cuid())
+  workspaceId String
+  userId      String     @unique // V1: one workspace per owner
+  role        MemberRole @default(owner)
+  name        String
+  avatarKey   String?
+  createdAt   DateTime   @default(now())
+  workspace   Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages    Message[]
+
+  @@index([workspaceId])
+  @@map("member")
+}
+
+// ---------- Visitors and conversations ----------
+
+model Visitor {
+  id          String   @id @default(cuid())
+  workspaceId String
+  // Approximate only. The raw IP is never stored.
+  country     String?
+  region      String?
+  city        String?
+  timezone    String?
+  language    String?
+  browser     String?
+  os          String?
+  device      String?
+  currentPage String?
+  createdAt   DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+
+  workspace     Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  conversations Conversation[]
+
+  @@index([workspaceId])
+  @@map("visitor")
+}
+
+enum ConversationState {
+  ai
+  waiting
+  human
+  closed
+}
+
+model Conversation {
+  id            String            @id @default(cuid())
+  workspaceId   String
+  visitorId     String
+  state         ConversationState @default(ai)
+  handoffReason String?
+  lastMessageAt DateTime          @default(now())
+  unreadCount   Int               @default(0)
+  closedAt      DateTime?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  workspace  Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  visitor    Visitor     @relation(fields: [visitorId], references: [id], onDelete: Cascade)
+  messages   Message[]
+  agentTurns AgentTurn[]
+
+  @@index([workspaceId, state, lastMessageAt])
+  @@index([visitorId, state])
+  @@map("conversation")
+}
+
+enum MessageRole {
+  visitor
+  agent
+  member
+  system
+}
+
+enum MessageKind {
+  text
+  handoff
+  closed
+  handed_back
+}
+
+model Message {
+  id             String      @id @default(cuid())
+  workspaceId    String
+  conversationId String
+  role           MessageRole
+  kind           MessageKind @default(text)
+  body           String      @default("")
+  memberId       String?
+  createdAt      DateTime    @default(now())
+
+  workspace    Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  member       Member?      @relation(fields: [memberId], references: [id], onDelete: SetNull)
+  agentTurn    AgentTurn?   @relation("AgentTurnReply")
+
+  @@index([conversationId, createdAt])
+  @@map("message")
+}
+
+model AgentTurn {
+  id               String   @id @default(cuid())
+  workspaceId      String
+  conversationId   String
+  visitorMessageId String
+  agentMessageId   String?  @unique
+  classification   String
+  language         String?
+  outcome          String // answered | handoff | refused | small_talk | abandoned | error
+  handoffReason    String?
+  topSimilarity    Float?
+  retrievalQuery   String?
+  sources          Json     @default("[]")
+  models           Json     @default("{}")
+  timings          Json     @default("{}")
+  error            String?
+  createdAt        DateTime @default(now())
+
+  workspace    Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  agentMessage Message?     @relation("AgentTurnReply", fields: [agentMessageId], references: [id], onDelete: SetNull)
+
+  @@index([conversationId, createdAt])
+  @@map("agent_turn")
+}
+
+// ---------- Knowledge base ----------
+
+enum SourceType {
+  pdf
+  markdown
+  text
+  raw
+}
+
+enum SourceStatus {
+  uploaded
+  processing
+  ready
+  failed
+}
+
+model Source {
+  id            String       @id @default(cuid())
+  workspaceId   String
+  title         String
+  type          SourceType
+  status        SourceStatus @default(uploaded)
+  storageKey    String?      @unique
+  rawText       String?
+  sizeBytes     Int          @default(0)
+  revision      Int          @default(0)
+  readyRevision Int?
+  chunkCount    Int          @default(0)
+  error         String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  chunks    Chunk[]
+
+  @@index([workspaceId])
+  @@map("source")
+}
+
+model Chunk {
+  id          String                       @id @default(cuid())
+  workspaceId String
+  sourceId    String
+  revision    Int
+  index       Int
+  headingPath String                       @default("")
+  content     String
+  tokens      Int                          @default(0)
+  embedding   Unsupported("vector(1024)")?
+  createdAt   DateTime                     @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  source    Source    @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, sourceId, revision])
+  @@map("chunk")
+}

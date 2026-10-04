@@ -1,0 +1,23 @@
+{
+  "name": "marshaldesk-local",
+  "private": true,
+  "packageManager": "pnpm@10.12.4",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @marshaldesk/web --filter @marshaldesk/realtime --filter @marshaldesk/jobs dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "format": "prettier --write .",
+    "db:generate": "pnpm --filter @marshaldesk/db db:generate",
+    "db:migrate": "pnpm --filter @marshaldesk/db db:migrate",
+    "infra:up": "docker compose up -d postgres minio mailpit embeddings embeddings-init",
+    "stack:up": "docker compose up -d --build",
+    "stack:down": "docker compose down",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "devDependencies": {
+    "prettier": "^3.6.2",
+    "typescript": "^5.9.3"
+  }
+}

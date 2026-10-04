@@ -1,0 +1,206 @@
+# MarshalDesk Local: the whole product on one machine.
+#   docker compose up -d --build        then open http://localhost:8080
+# Data lives in named volumes (see "volumes" at the bottom). Back them up with scripts/backup.sh.
+
+name: marshaldesk
+
+x-app-env: &app-env
+  APP_ENV: ${APP_ENV:-development}
+  PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+  DATABASE_URL: postgresql://${POSTGRES_USER:-marshaldesk}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-marshaldesk}
+  STORAGE_ENDPOINT: http://minio:9000
+  STORAGE_PUBLIC_URL: ${STORAGE_PUBLIC_URL:-}
+  STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-marshaldesk}
+  STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:?set STORAGE_SECRET_KEY in .env}
+  REALTIME_INTERNAL_URL: http://realtime:1999
+  REALTIME_PUBLISH_SECRET: ${REALTIME_PUBLISH_SECRET:?set REALTIME_PUBLISH_SECRET in .env}
+  REALTIME_TOKEN_SECRET: ${REALTIME_TOKEN_SECRET:?set REALTIME_TOKEN_SECRET in .env}
+  JOBS_INTERNAL_URL: http://jobs:4100
+  JOBS_SECRET: ${JOBS_SECRET:?set JOBS_SECRET in .env}
+  AI_BASE_URL: ${AI_BASE_URL:-http://100.66.161.52:4000/v1}
+  AI_API_KEY: ${AI_API_KEY:-}
+  AI_MODEL_CLASSIFY: ${AI_MODEL_CLASSIFY:-fleet-fast}
+  AI_MODEL_ANSWER: ${AI_MODEL_ANSWER:-fleet-fast}
+  AI_MODEL_SUGGEST: ${AI_MODEL_SUGGEST:-fleet}
+  AI_TIMEOUT_MS: ${AI_TIMEOUT_MS:-60000}
+  EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-http://embeddings:11434/v1}
+  EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-qwen3-embedding:0.6b}
+  EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-1024}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-marshaldesk}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-marshaldesk}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  minio:
+    image: ${MINIO_IMAGE:-cgr.dev/chainguard/minio:latest}
+    restart: unless-stopped
+    user: "0"
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${STORAGE_ACCESS_KEY:-marshaldesk}
+      MINIO_ROOT_PASSWORD: ${STORAGE_SECRET_KEY:?set STORAGE_SECRET_KEY in .env}
+      # Storage trigger: object created in uploads/workspaces/... -> jobs service.
+      MINIO_NOTIFY_WEBHOOK_ENABLE_JOBS: "on"
+      MINIO_NOTIFY_WEBHOOK_ENDPOINT_JOBS: ${STORAGE_TRIGGER_ENDPOINT:-http://jobs:4100/storage-trigger}
+      MINIO_NOTIFY_WEBHOOK_AUTH_TOKEN_JOBS: ${JOBS_SECRET:?set JOBS_SECRET in .env}
+      MINIO_NOTIFY_WEBHOOK_QUEUE_DIR_JOBS: /data/.notify-queue
+      MINIO_NOTIFY_WEBHOOK_QUEUE_LIMIT_JOBS: "10000"
+    volumes:
+      - miniodata:/data
+    ports:
+      - "127.0.0.1:${MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    volumes:
+      - maildata:/data
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
+      - "127.0.0.1:${SMTP_HOST_PORT:-1025}:1025"
+
+  # Local embeddings. 1024 dimensions, cosine. CPU is fine for a 0.6B model;
+  # add docker-compose.gpu.yml to use an NVIDIA GPU.
+  embeddings:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: 24h
+    volumes:
+      - ollama:/root/.ollama
+    ports:
+      - "127.0.0.1:${EMBEDDINGS_PORT:-11434}:11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  embeddings-init:
+    image: ollama/ollama:latest
+    depends_on:
+      embeddings:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://embeddings:11434
+    entrypoint: ["ollama", "pull", "${EMBEDDING_MODEL:-qwen3-embedding:0.6b}"]
+    restart: "no"
+
+  migrate:
+    build: { context: ., target: migrate }
+    image: marshaldesk/migrate:local
+    environment: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  realtime:
+    build: { context: ., target: realtime }
+    image: marshaldesk/realtime:local
+    restart: unless-stopped
+    environment: *app-env
+    ports:
+      - "127.0.0.1:${REALTIME_PORT:-1999}:1999"
+
+  jobs:
+    build: { context: ., target: jobs }
+    image: marshaldesk/jobs:local
+    restart: unless-stopped
+    environment: *app-env
+    # Loopback only: lets you trigger /run/auto-close and /run/sweep by hand (needs JOBS_SECRET).
+    ports:
+      - "127.0.0.1:${JOBS_PORT:-4100}:4100"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      minio:
+        condition: service_started
+      realtime:
+        condition: service_started
+
+  web:
+    build: { context: ., target: web }
+    image: marshaldesk/web:local
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
+      VISITOR_TOKEN_SECRET: ${VISITOR_TOKEN_SECRET:?set VISITOR_TOKEN_SECRET in .env}
+      AUTH_TRUSTED_ORIGINS: ${AUTH_TRUSTED_ORIGINS:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-MarshalDesk <no-reply@marshaldesk.local>}
+      DEMO_SITE_URL: ${DEMO_SITE_URL:-http://localhost:8090}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      realtime:
+        condition: service_started
+      jobs:
+        condition: service_started
+
+  # The single entry point: http://localhost:8080 (app, widget, websockets, storage).
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "${APP_BIND:-0.0.0.0}:${APP_PORT:-8080}:80"
+    depends_on:
+      - web
+      - realtime
+      - minio
+
+  # A sample business website on a different origin: http://localhost:8090
+  demo-site:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    volumes:
+      - ./docker/demo-site:/srv:ro
+      - ./docker/demo-site/Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "127.0.0.1:${DEMO_SITE_PORT:-8090}:80"
+
+  # Optional: expose the app to the internet so a real business site can embed the widget.
+  #   docker compose --profile tunnel up -d   (needs CLOUDFLARE_TUNNEL_TOKEN in .env)
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      - caddy
+
+volumes:
+  pgdata:
+  miniodata:
+  maildata:
+  ollama:

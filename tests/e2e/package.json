@@ -1,0 +1,23 @@
+{
+  "name": "@marshaldesk/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "smoke": "tsx --env-file-if-exists=.env smoke.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "ui": "tsx --env-file-if-exists=.env ui.ts"
+  },
+  "dependencies": {
+    "@marshaldesk/shared": "workspace:*",
+    "pg": "^8.23.1",
+    "tsx": "^4.20.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.0",
+    "playwright": "^1.63.0",
+    "typescript": "^5.9.3"
+  }
+}

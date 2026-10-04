@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @marshaldesk/db db:generate
+      - run: pnpm --filter @marshaldesk/shared test:chunker
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: docker compose config --quiet
+        env:
+          POSTGRES_PASSWORD: ci
+          STORAGE_SECRET_KEY: ci-storage-secret
+          BETTER_AUTH_SECRET: ci-auth-secret-value
+          VISITOR_TOKEN_SECRET: ci-visitor-secret-value
+          REALTIME_TOKEN_SECRET: ci-realtime-secret-value
+          REALTIME_PUBLISH_SECRET: ci-publish-secret-value
+          JOBS_SECRET: ci-jobs-secret-value
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build every image target
+        run: |
+          for target in web realtime jobs migrate; do
+            docker buildx build --target "$target" --tag "marshaldesk/$target:ci" --load .
+          done

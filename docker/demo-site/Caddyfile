@@ -1,0 +1,10 @@
+# A sample business website on its own origin, to test the embed like a real customer would.
+{
+	admin off
+	auto_https off
+}
+
+:80 {
+	root * /srv
+	file_server
+}

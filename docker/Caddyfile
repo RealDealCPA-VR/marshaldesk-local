@@ -1,0 +1,38 @@
+# One public origin for everything a browser touches:
+#   /parties/*                 realtime websockets
+#   /uploads/*, /profile-images/*   object storage (presigned PUTs, public avatars)
+#   everything else            the Next.js app (dashboard, widget, API, embed.js)
+# Caddy passes the original Host header upstream, so presigned URLs signed for the
+# public origin verify inside MinIO.
+{
+	admin off
+	auto_https off
+}
+
+:80 {
+	encode zstd gzip
+
+	@realtime path /parties/*
+	handle @realtime {
+		reverse_proxy realtime:1999
+	}
+
+	@storage path /uploads/* /profile-images/*
+	handle @storage {
+		request_body {
+			max_size 60MB
+		}
+		reverse_proxy minio:9000
+	}
+
+	handle {
+		# Caddy sets X-Forwarded-Host (with port) and X-Forwarded-Proto itself.
+		reverse_proxy web:3001
+	}
+
+	log {
+		output stdout
+		format console
+		level WARN
+	}
+}
