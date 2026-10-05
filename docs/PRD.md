@@ -67,6 +67,8 @@ Small businesses either answer every chat themselves or install a chatbot that a
 - W-6 Typing indicator both ways; streamed answers; a sound when the owner replies while the tab is hidden. ✓T (typing, stream)
 - W-7 Fixed copy for handoff, waiting and closed notices in en, de, es and fr.
 - W-8 Phone: the widget fills the screen. ✓T
+- W-9 "Talk to a person" works before the first message and opens a waiting conversation. ✓T
+- W-10 Replies that arrive while the panel is minimized show as a count on the launcher; Escape closes the panel. ✓T
 
 **Inbox (I)**
 - I-1 Conversation list by state (open, waiting, with you, with the agent, closed, all), selection in the URL. ✓T
@@ -74,7 +76,9 @@ Small businesses either answer every chat themselves or install a chatbot that a
 - I-3 Reply (→ `human`), hand back (→ `ai`), close (→ `closed`). ✓T
 - I-4 Visitor details: approximate location, local time, time zone, language, device, browser, OS, current page. No raw IP. ✓T
 - I-5 "How the agent handled this" per visitor message: classification, outcome, handoff reason, similarity, sources, models, timings. ✓T
-- I-6 Notifications: sound, tab badge, browser notification after an explicit click.
+- I-6 Notifications: sound, tab badge, browser notification after an explicit click. The inbox offers to turn them on once; clicking one opens the conversation.
+- I-7 The sidebar badge counts conversations that need a reply (waiting, or taken over with unread messages). A visitor message while the owner is elsewhere in the dashboard shows a toast with an Open action.
+- I-8 Empty inbox explains what will appear and offers "Test your agent" and "Install". The reply box says what replying does (take over, or answer a waiting visitor).
 
 **Knowledge (K)**
 - K-1 Upload PDF, MD, TXT up to 50 MB with presigned PUTs; paste raw text. ✓T
@@ -82,6 +86,7 @@ Small businesses either answer every chat themselves or install a chatbot that a
 - K-3 Chunk preview. ✓T
 - K-4 Delete removes the row, the chunks and the stored object, then regenerates suggested questions. ✓T
 - K-5 Re-process on demand; idempotent ingest. ✓T
+- K-6 An empty knowledge base offers a one-click sample help center. Once a source is ready, a callout invites the owner to test the agent. ✓T
 
 **Settings (S)**
 - S-1 Autosave (no Save button) with saving, saved and failed states. ✓T
@@ -90,6 +95,11 @@ Small businesses either answer every chat themselves or install a chatbot that a
 - S-4 Avatar: PNG, JPEG, WebP, GIF up to 2 MB, presigned PUT, HEAD-checked after upload, previous one deleted. ✓T
 - S-5 Allowed domains, including `*.example.com`. ✓T
 - S-6 Install snippet with syntax highlighting and "first seen on an allowed domain". ✓T
+- S-7 Getting-started checklist on Home: teach the agent, make the widget yours, ask your agent a question, put it on your website. Ticked from real data, hideable, persisted per workspace. ✓T
+- S-8 "Test your agent": the real widget inline in the dashboard (allowed on the app's own origin, never counted as installed); test messages do not raise visitor alerts. ✓T
+- S-9 System status: Home shows a plain-language alert when the AI gateway or the embedding service is unreachable or a configured model is missing. ✓T
+- S-10 Install guide per platform (any site, WordPress, Shopify, Webflow, Squarespace, Wix, Google Tag Manager) with readiness checks, and a warning when PUBLIC_URL is still localhost. ✓T
+- S-11 A new workspace opens Home on the knowledge base; the selected tab is pinned in the URL so it never jumps. ✓T
 
 **Auth (A)**
 - A-1 Email and password (minimum 8, same rule for sign-up and sign-in) with a 6-digit verification code. ✓T
@@ -97,6 +107,7 @@ Small businesses either answer every chat themselves or install a chatbot that a
 - A-3 Google sign-in when a client ID and secret are configured; the same email links to the existing account.
 - A-4 Onboarding: name the business → one workspace. ✓T
 - A-5 User menu: avatar (Google picture, else DiceBear glass), name, email, theme, sign out.
+- A-6 Forgot password: emailed 6-digit code plus a new password, then signed in; the response does not reveal whether the email has an account. ✓T
 
 **Agent (AI)**
 - AI-1 Classify every message first (`support`, `small_talk`, `off_topic`, `human_request`) with the cheap model. ✓T

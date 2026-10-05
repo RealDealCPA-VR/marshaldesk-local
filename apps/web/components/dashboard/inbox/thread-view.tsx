@@ -351,8 +351,10 @@ export function ThreadView({
                 closed
                   ? "This conversation is closed."
                   : data.state === "ai"
-                    ? "Reply. The agent stops when you do."
-                    : "Reply to the visitor"
+                    ? "Reply to take over. The agent stops when you do."
+                    : data.state === "waiting"
+                      ? "The visitor is waiting for your reply"
+                      : "Reply to the visitor"
               }
               disabled={closed}
               className="max-h-40 min-h-11 resize-none"
@@ -367,6 +369,13 @@ export function ThreadView({
               <ArrowUpIcon />
             </Button>
           </form>
+          {!closed && (
+            <p className="mt-1.5 hidden text-xs text-muted-foreground sm:block">
+              <kbd className="font-sans">Enter</kbd> to send ·{" "}
+              <kbd className="font-sans">Shift</kbd>+<kbd className="font-sans">Enter</kbd> for a
+              new line
+            </p>
+          )}
         </div>
       </div>
       <VisitorPanel detail={data} />

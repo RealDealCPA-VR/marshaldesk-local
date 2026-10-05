@@ -40,8 +40,12 @@ export type WidgetViewProps = {
   onSend?: (text: string) => void
   onTyping?: (active: boolean) => void
   onRequestHuman?: () => void
-  /** "frame": fills the iframe. "preview": sits inside a dashboard card. */
-  variant: "frame" | "preview"
+  /** Inline mode: Escape asks the host (the dashboard) to close the panel. */
+  onEscape?: () => void
+  /** Replies that arrived while the panel was minimized; shown on the launcher. */
+  unreadCount?: number
+  /** "frame": fills the iframe. "preview": sits inside a dashboard card. "inline": an always-open panel (dashboard test chat). */
+  variant: "frame" | "preview" | "inline"
 }
 
 function AgentAvatar({ config, size = 28 }: { config: WidgetViewConfig; size?: number }) {
@@ -96,7 +100,8 @@ export function WidgetView(props: WidgetViewProps) {
   // Animate arrivals, not page loads.
   const [initialIds] = useState(() => new Set(messages.map((m) => m.id)))
   const arrive = (id: string) =>
-    variant === "frame" && !initialIds.has(id) ? "animate-arrive" : ""
+    variant !== "preview" && !initialIds.has(id) ? "animate-arrive" : ""
+  const inline = variant === "inline"
 
   useLayoutEffect(() => {
     const el = scrollRef.current
@@ -104,7 +109,7 @@ export function WidgetView(props: WidgetViewProps) {
   }, [messages, props.streamingText, props.agentThinking, props.memberTyping, open])
 
   useEffect(() => {
-    if (open && variant === "frame") inputRef.current?.focus()
+    if (open && variant !== "preview") inputRef.current?.focus()
   }, [open, variant])
 
   function submit(text = draft) {
@@ -126,19 +131,26 @@ export function WidgetView(props: WidgetViewProps) {
   const container =
     variant === "frame"
       ? "fixed inset-0 flex flex-col justify-end p-3 sm:p-4"
-      : "absolute inset-0 flex flex-col justify-end p-3"
+      : variant === "inline"
+        ? "fixed inset-0 flex flex-col"
+        : "absolute inset-0 flex flex-col justify-end p-3"
 
   return (
     <div className={cn(container, side, "pointer-events-none")} data-widget-root>
-      {open && (
+      {(open || inline) && (
         <section
           className={cn(
-            "animate-arrive pointer-events-auto mb-3 flex w-full flex-col overflow-hidden rounded-2xl border border-black/10 bg-white text-[#0a0a0a] shadow-2xl",
-            variant === "frame"
-              ? "h-[calc(100%-84px)] max-h-[640px] sm:w-[380px]"
-              : "h-[calc(100%-76px)] max-w-[360px]",
+            "pointer-events-auto flex w-full flex-col overflow-hidden bg-white text-[#0a0a0a]",
+            inline ? "h-full" : "animate-arrive mb-3 rounded-2xl border border-black/10 shadow-2xl",
+            variant === "frame" && "h-[calc(100%-84px)] max-h-[640px] sm:w-[380px]",
+            variant === "preview" && "h-[calc(100%-76px)] max-w-[360px]",
           )}
           aria-label={`Chat with ${config.name}`}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return
+            if (variant === "frame") onOpenChange(false)
+            else if (inline) props.onEscape?.()
+          }}
         >
           <header
             className="flex items-center gap-3 px-4 py-3"
@@ -157,14 +169,16 @@ export function WidgetView(props: WidgetViewProps) {
                       : copy.team}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onOpenChange(false)}
-              className="grid size-8 place-items-center rounded-full opacity-80 hover:opacity-100"
-              aria-label="Minimize chat"
-            >
-              <ChevronDownIcon className="size-5" />
-            </button>
+            {!inline && (
+              <button
+                type="button"
+                onClick={() => onOpenChange(false)}
+                className="grid size-8 place-items-center rounded-full opacity-80 hover:opacity-100"
+                aria-label="Minimize chat"
+              >
+                <ChevronDownIcon className="size-5" />
+              </button>
+            )}
           </header>
 
           <div
@@ -270,7 +284,7 @@ export function WidgetView(props: WidgetViewProps) {
           </div>
 
           <div className="border-t border-black/5 px-3 pt-2 pb-3">
-            {state === "ai" && props.onRequestHuman && (
+            {(state === "ai" || state === null) && config.agentActive && props.onRequestHuman && (
               <button
                 type="button"
                 onClick={props.onRequestHuman}
@@ -317,15 +331,28 @@ export function WidgetView(props: WidgetViewProps) {
         </section>
       )}
 
-      <button
-        type="button"
-        onClick={() => onOpenChange(!open)}
-        className="pointer-events-auto grid size-14 shrink-0 place-items-center rounded-full shadow-lg transition-transform active:scale-95"
-        style={{ background: config.color, color: onColor }}
-        aria-label={open ? "Close chat" : `Chat with ${config.name}`}
-      >
-        {open ? <ChevronDownIcon className="size-6" /> : <MessageCircleIcon className="size-6" />}
-      </button>
+      {!inline && (
+        <button
+          type="button"
+          onClick={() => onOpenChange(!open)}
+          className="pointer-events-auto relative grid size-14 shrink-0 place-items-center rounded-full shadow-lg transition-transform active:scale-95"
+          style={{ background: config.color, color: onColor }}
+          aria-label={
+            open
+              ? "Close chat"
+              : props.unreadCount
+                ? `Chat with ${config.name}, ${props.unreadCount} new`
+                : `Chat with ${config.name}`
+          }
+        >
+          {open ? <ChevronDownIcon className="size-6" /> : <MessageCircleIcon className="size-6" />}
+          {!open && props.unreadCount ? (
+            <span className="absolute -top-0.5 -right-0.5 grid h-5 min-w-5 place-items-center rounded-full border-2 border-white bg-red-600 px-1 text-[11px] font-semibold text-white">
+              {props.unreadCount > 9 ? "9+" : props.unreadCount}
+            </span>
+          ) : null}
+        </button>
+      )}
     </div>
   )
 }

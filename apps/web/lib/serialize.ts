@@ -24,7 +24,13 @@ export function avatarUrl(key: string | null | undefined) {
   return key ? publicObjectUrl(BUCKETS.avatars, key) : null
 }
 
-export function toWorkspace(ws: DbWorkspace, readySourceCount: number): Workspace {
+const DEFAULTS = { agentName: "Agent", greeting: "Hi there. Ask us anything.", color: "#18181b" }
+
+export function toWorkspace(
+  ws: DbWorkspace,
+  readySourceCount: number,
+  testedAgent = false,
+): Workspace {
   return {
     id: ws.id,
     name: ws.name,
@@ -39,6 +45,17 @@ export function toWorkspace(ws: DbWorkspace, readySourceCount: number): Workspac
     snippetInstalledAt: ws.snippetInstalledAt,
     readySourceCount,
     agentActive: ws.agentEnabled && readySourceCount > 0,
+    setup: {
+      hasReadySource: readySourceCount > 0,
+      customized:
+        ws.agentName !== DEFAULTS.agentName ||
+        ws.greeting !== DEFAULTS.greeting ||
+        ws.color !== DEFAULTS.color ||
+        ws.agentAvatarKey !== null,
+      testedAgent,
+      installed: ws.snippetInstalledAt !== null,
+      dismissed: ws.checklistDismissedAt !== null,
+    },
   }
 }
 

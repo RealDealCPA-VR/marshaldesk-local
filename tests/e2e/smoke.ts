@@ -166,7 +166,7 @@ async function main() {
   console.log(`MarshalDesk smoke test against ${BASE}\n`)
   const owner = new Session()
   const email = `owner+${Date.now()}@example.com`
-  const password = "correct-horse-battery"
+  let password = "correct-horse-battery"
   let workspaceId = ""
 
   const turnFor = async (conversationId: string, visitorMessageId: string) =>
@@ -257,6 +257,44 @@ async function main() {
     assert(await has(email), "no magic link for existing account")
     assert(!(await has(unknown)), "magic link sent to unknown email")
   })
+  await check("Forgot password: an emailed code resets it", async () => {
+    const before = await fetch(
+      `${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:"${email}"`)}`,
+    ).then((r) => r.json() as Promise<{ messages_count?: number; total?: number }>)
+    const seen = before.messages_count ?? before.total ?? 0
+    await new Session().ok("POST", "/api/auth/email-otp/request-password-reset", { email })
+    const code = await waitFor(
+      "reset code",
+      async () => {
+        const r = await fetch(
+          `${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:"${email}"`)}`,
+        ).then(
+          (x) =>
+            x.json() as Promise<{
+              messages: { Subject: string }[]
+              messages_count?: number
+              total?: number
+            }>,
+        )
+        if ((r.messages_count ?? r.total ?? 0) <= seen) return null
+        return r.messages[0]?.Subject.slice(0, 6) ?? null
+      },
+      30_000,
+    )
+    const next = "a-brand-new-password-42"
+    await new Session().ok("POST", "/api/auth/email-otp/reset-password", {
+      email,
+      otp: code,
+      password: next,
+    })
+    const oldPw = await new Session().req("POST", "/api/auth/sign-in/email", { email, password })
+    assert(oldPw.status === 401, `old password still works: ${oldPw.status}`)
+    password = next
+    // Sign the owner in again with the new password (resets may end other sessions).
+    await owner.ok("POST", "/api/auth/sign-in/email", { email, password })
+    const me = await owner.ok("GET", "/api/v1/me")
+    assert(me.email === email, "not signed in after reset")
+  })
   await check("Owner names the business and lands in the workspace", async () => {
     const ws = await owner.ok("POST", "/api/v1/workspace", { name: "Northwind Outfitters" })
     workspaceId = ws.id
@@ -307,6 +345,31 @@ async function main() {
     assert(sent.state === "waiting", `state ${sent.state}`)
   })
 
+  await check("System status: the AI gateway and embeddings are reachable", async () => {
+    const st = await owner.ok("GET", "/api/v1/system/status")
+    assert(st.ai.ok, st.ai.detail)
+    assert(st.embeddings.ok, st.embeddings.detail)
+    return `${st.ai.detail} ${st.embeddings.detail}`
+  })
+  await check("Talk to a person before the first message: a waiting conversation", async () => {
+    const v = new Visitor(workspaceId)
+    await v.boot()
+    const res = await v.call("/widget/handoff")
+    assert(res.conversationId && res.state === "waiting", JSON.stringify(res))
+    const c = await owner.ok("GET", `/api/v1/conversations/${res.conversationId}`)
+    assert(
+      c.messages.some((m: Json) => m.kind === "handoff"),
+      "no handoff notice",
+    )
+    assert(c.handoffReason === "visitor_requested", c.handoffReason)
+  })
+  await check("Dashboard test chat: the widget boots on the app's own origin", async () => {
+    const before = (await owner.ok("GET", "/api/v1/workspace")).snippetInstalledAt
+    const r = await new Visitor(workspaceId).boot(BASE)
+    assert(r.status === 200, `boot from the app origin -> ${r.status}`)
+    const after = (await owner.ok("GET", "/api/v1/workspace")).snippetInstalledAt
+    assert(before === after, "a dashboard test must not mark the snippet as installed")
+  })
   await check("Widget page sends a frame-ancestors CSP", async () => {
     const r = await fetch(`${BASE}/widget/${workspaceId}`)
     const csp = r.headers.get("content-security-policy") ?? ""
@@ -613,6 +676,19 @@ async function main() {
   )
 
   // ---------- Inbox data ----------
+  await check("Getting-started checklist reflects real progress and can be hidden", async () => {
+    const ws = await owner.ok("GET", "/api/v1/workspace")
+    const { hasReadySource, customized, testedAgent, installed } = ws.setup
+    assert(hasReadySource && customized && testedAgent && installed, JSON.stringify(ws.setup))
+    const hidden = await owner.ok("POST", "/api/v1/workspace/checklist/dismiss", {
+      dismissed: true,
+    })
+    assert(hidden.setup.dismissed === true, "not dismissed")
+    const shown = await owner.ok("POST", "/api/v1/workspace/checklist/dismiss", {
+      dismissed: false,
+    })
+    assert(shown.setup.dismissed === false, "not restored")
+  })
   await check("Inbox lists conversations with visitor details (no raw IP)", async () => {
     const list = await owner.ok("GET", "/api/v1/conversations?state=all")
     assert(list.length >= 10, `only ${list.length} conversations`)

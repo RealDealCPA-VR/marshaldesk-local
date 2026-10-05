@@ -9,6 +9,7 @@ import {
   memberSchema,
   messageSchema,
   realtimeTicketSchema,
+  systemStatusSchema,
   sourceSchema,
   updateWorkspaceSchema,
   widgetConfigSchema,
@@ -49,6 +50,10 @@ export const contract = {
       .input(z.object({ key: z.string() }))
       .output(workspaceSchema),
     avatarRemove: oc.route({ method: "DELETE", path: "/workspace/avatar" }).output(workspaceSchema),
+    dismissChecklist: oc
+      .route({ method: "POST", path: "/workspace/checklist/dismiss" })
+      .input(z.object({ dismissed: z.boolean() }))
+      .output(workspaceSchema),
   },
   sources: {
     list: oc.route({ method: "GET", path: "/sources" }).output(z.array(sourceSchema)),
@@ -128,6 +133,10 @@ export const contract = {
       .route({ method: "GET", path: "/agent-turns/{id}" })
       .input(z.object({ id: z.string() }))
       .output(agentTurnSchema),
+  },
+  system: {
+    // Can the agent actually reach its models? Shown on Home so a broken gateway is never silent.
+    status: oc.route({ method: "GET", path: "/system/status" }).output(systemStatusSchema),
   },
   realtime: {
     ticket: oc

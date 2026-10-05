@@ -200,3 +200,17 @@ export async function closeConversation(conversationId: string, workspaceId: str
   await emitConversation(updated)
   return updated
 }
+
+/** "Talk to a person" before the first message: open a conversation that is already waiting. */
+export async function startWaitingConversation(workspaceId: string, visitorId: string) {
+  const conversation = await db.conversation.create({
+    data: { workspaceId, visitorId, state: "waiting", handoffReason: "visitor_requested" },
+  })
+  await publish("workspace", workspaceId, {
+    type: "conversation.created",
+    conversationId: conversation.id,
+  })
+  await addSystemMessage(conversation, "handoff")
+  await emitConversation(conversation)
+  return conversation
+}

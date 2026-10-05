@@ -70,9 +70,11 @@ export const auth = betterAuth({
         const purpose =
           type === "email-verification"
             ? "verification"
-            : type === "sign-in"
-              ? "sign-in"
-              : "security"
+            : type === "forget-password"
+              ? "password reset"
+              : type === "sign-in"
+                ? "sign-in"
+                : "security"
         await sendMail({ to: email, ...codeEmail(otp, purpose) })
       },
     }),

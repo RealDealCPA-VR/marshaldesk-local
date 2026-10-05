@@ -50,8 +50,28 @@ export const workspaceSchema = widgetSettingsSchema.extend({
   readySourceCount: z.number(),
   /** Agent answers only when it is switched on and at least one source is ready. */
   agentActive: z.boolean(),
+  /** Progress through the getting-started checklist, computed from real data. */
+  setup: z.object({
+    hasReadySource: z.boolean(),
+    customized: z.boolean(),
+    testedAgent: z.boolean(),
+    installed: z.boolean(),
+    dismissed: z.boolean(),
+  }),
 })
 export type Workspace = z.infer<typeof workspaceSchema>
+
+const serviceStatusSchema = z.object({
+  ok: z.boolean(),
+  /** Plain-language explanation, including what to do when it is not ok. */
+  detail: z.string(),
+})
+export const systemStatusSchema = z.object({
+  ai: serviceStatusSchema,
+  embeddings: serviceStatusSchema,
+  checkedAt: z.date(),
+})
+export type SystemStatus = z.infer<typeof systemStatusSchema>
 
 export const memberSchema = z.object({
   id: z.string(),

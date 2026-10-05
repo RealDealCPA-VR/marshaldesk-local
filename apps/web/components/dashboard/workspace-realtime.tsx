@@ -11,6 +11,8 @@ import {
   useRef,
   useSyncExternalStore,
 } from "react"
+import { usePathname, useRouter } from "next/navigation"
+import { toast } from "sonner"
 import { client, orpc } from "@/lib/orpc/client"
 import { playChime, useRealtimeRoom } from "@/lib/realtime-client"
 
@@ -20,10 +22,14 @@ import { playChime, useRealtimeRoom } from "@/lib/realtime-client"
 type Ctx = {
   connected: boolean
   notificationsEnabled: boolean
+  /** "default" means the owner has not been asked yet: the inbox offers to turn them on. */
+  notificationPermission: NotificationPermission | "unsupported"
   enableNotifications: () => Promise<void>
   subscribe: (fn: (e: RealtimeEvent) => void) => () => void
   /** The conversation open in the inbox, so its messages do not chime. */
   setActiveConversation: (id: string | null) => void
+  /** Silence visitor alerts, e.g. while the owner chats in "Test your agent". */
+  setVisitorAlertsMuted: (muted: boolean) => void
 }
 
 const WorkspaceRealtimeContext = createContext<Ctx | null>(null)
@@ -34,8 +40,8 @@ function subscribePermission(onChange: () => void) {
   permissionListeners.add(onChange)
   return () => permissionListeners.delete(onChange)
 }
-const notificationsGranted = () =>
-  typeof Notification !== "undefined" && Notification.permission === "granted"
+const notificationPermission = (): NotificationPermission | "unsupported" =>
+  typeof Notification === "undefined" ? "unsupported" : Notification.permission
 
 export function useWorkspaceRealtime() {
   const ctx = useContext(WorkspaceRealtimeContext)
@@ -53,11 +59,16 @@ export function WorkspaceRealtime({
   const queryClient = useQueryClient()
   const listeners = useRef(new Set<(e: RealtimeEvent) => void>())
   const activeConversationId = useRef<string | null>(null)
-  const notificationsEnabled = useSyncExternalStore(
+  const alertsMuted = useRef(false)
+  const permission = useSyncExternalStore(
     subscribePermission,
-    notificationsGranted,
-    () => false,
+    notificationPermission,
+    () => "unsupported" as const,
   )
+  const notificationsEnabled = permission === "granted"
+  const router = useRouter()
+  const pathname = usePathname()
+  const inInbox = pathname.startsWith("/dashboard/inbox")
   const baseTitle = useRef<string>("")
 
   const listKey = orpc.conversations.list.key()
@@ -105,15 +116,30 @@ export function WorkspaceRealtime({
             const viewing =
               activeConversationId.current === event.conversationId &&
               document.visibilityState === "visible"
-            if (!viewing) {
+            if (!viewing && !alertsMuted.current) {
               playChime()
+              const open = () => router.push(`/dashboard/inbox?c=${event.conversationId}`)
               if (notificationsEnabled && document.visibilityState !== "visible") {
-                new Notification("New message", {
+                const n = new Notification("New message from a visitor", {
                   body: m.body.slice(0, 140),
                   tag: event.conversationId,
                 })
+                n.onclick = () => {
+                  window.focus()
+                  open()
+                }
+              } else if (!inInbox) {
+                // Elsewhere in the dashboard: a toast that goes straight to the conversation.
+                toast("New message from a visitor", {
+                  description: m.body.slice(0, 120),
+                  action: { label: "Open", onClick: open },
+                })
               }
             }
+          }
+          // The first answered question ticks "Ask your agent a question" on Home.
+          if (m.role === "agent") {
+            void queryClient.invalidateQueries({ queryKey: orpc.workspace.get.queryKey() })
           }
           break
         }
@@ -130,7 +156,7 @@ export function WorkspaceRealtime({
           break
       }
     },
-    [queryClient, listKey, sourcesKey, notificationsEnabled],
+    [queryClient, listKey, sourcesKey, notificationsEnabled, inInbox, router],
   )
 
   const { connected } = useRealtimeRoom({
@@ -155,9 +181,14 @@ export function WorkspaceRealtime({
     return queryClient.getQueryCache().subscribe(update)
   }, [queryClient, listKey])
 
+  const setVisitorAlertsMuted = useCallback((muted: boolean) => {
+    alertsMuted.current = muted
+  }, [])
+
   const value: Ctx = {
     connected,
     notificationsEnabled,
+    notificationPermission: permission,
     // Browser notifications need a permission prompt, so they are only requested after a click.
     enableNotifications: async () => {
       if (typeof Notification === "undefined") return
@@ -171,6 +202,7 @@ export function WorkspaceRealtime({
     setActiveConversation: (id) => {
       activeConversationId.current = id
     },
+    setVisitorAlertsMuted,
   }
 
   return (

@@ -42,7 +42,10 @@ export function AppSidebar({ user, workspaceName }: { user: User; workspaceName:
   const { data: open } = useQuery(
     orpc.conversations.list.queryOptions({ input: { state: "open" } }),
   )
-  const unread = open?.reduce((n, c) => n + (c.unreadCount > 0 ? 1 : 0), 0) ?? 0
+  // Conversations that need you: waiting for a reply, or new messages in one you took over.
+  const needsYou =
+    open?.filter((c) => c.state === "waiting" || (c.state === "human" && c.unreadCount > 0))
+      .length ?? 0
 
   const nav = [
     { href: "/dashboard", label: "Home", icon: HomeIcon, active: pathname === "/dashboard" },
@@ -51,7 +54,7 @@ export function AppSidebar({ user, workspaceName }: { user: User; workspaceName:
       label: "Inbox",
       icon: InboxIcon,
       active: pathname.startsWith("/dashboard/inbox"),
-      badge: unread,
+      badge: needsYou,
     },
   ]
 
@@ -89,7 +92,9 @@ export function AppSidebar({ user, workspaceName }: { user: User; workspaceName:
                   )}
                 </SidebarMenuButton>
                 {item.badge ? (
-                  <SidebarMenuBadge className="mr-6">{item.badge}</SidebarMenuBadge>
+                  <SidebarMenuBadge className="mr-6" title={`${item.badge} need a reply`}>
+                    {item.badge}
+                  </SidebarMenuBadge>
                 ) : null}
               </SidebarMenuItem>
             ))}

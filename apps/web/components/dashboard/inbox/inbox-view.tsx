@@ -2,8 +2,10 @@
 
 import type { ConversationState } from "@marshaldesk/shared"
 import { useQuery } from "@tanstack/react-query"
-import { BellIcon, BellRingIcon } from "lucide-react"
+import { BellIcon, BellRingIcon, MessageCircleQuestionIcon } from "lucide-react"
+import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
+import { useSyncExternalStore } from "react"
 import { Button } from "@/components/ui/button"
 import {
   Select,
@@ -18,6 +20,7 @@ import { visitorAvatar } from "@/lib/avatars"
 import { orpc } from "@/lib/orpc/client"
 import { cn } from "@/lib/utils"
 import { PageHeader } from "../page-header"
+import { useTestAgent } from "../test-agent"
 import { useWorkspaceRealtime } from "../workspace-realtime"
 import { relativeTime, STATE_CLASS, STATE_LABEL, visitorLabel } from "./format"
 import { ThreadView } from "./thread-view"
@@ -32,6 +35,20 @@ const FILTERS = [
 ] as const
 type Filter = (typeof FILTERS)[number]["value"]
 
+const NOTIFY_KEY = "md-notify-offer-dismissed"
+const notifyListeners = new Set<() => void>()
+function subscribeNotifyDismissed(fn: () => void) {
+  notifyListeners.add(fn)
+  return () => notifyListeners.delete(fn)
+}
+function readNotifyDismissed() {
+  try {
+    return localStorage.getItem(NOTIFY_KEY) === "1"
+  } catch {
+    return false
+  }
+}
+
 export function InboxView() {
   const router = useRouter()
   const pathname = usePathname()
@@ -39,7 +56,23 @@ export function InboxView() {
   const selected = params.get("c")
   const rawFilter = params.get("state")
   const filter: Filter = FILTERS.some((f) => f.value === rawFilter) ? (rawFilter as Filter) : "open"
-  const { notificationsEnabled, enableNotifications } = useWorkspaceRealtime()
+  const { notificationsEnabled, notificationPermission, enableNotifications } =
+    useWorkspaceRealtime()
+  const { openTestAgent } = useTestAgent()
+  // A per-browser convenience: remember "Not now" for the notification offer.
+  const notifyDismissed = useSyncExternalStore(
+    subscribeNotifyDismissed,
+    () => readNotifyDismissed(),
+    () => true,
+  )
+  const dismissNotify = () => {
+    try {
+      localStorage.setItem(NOTIFY_KEY, "1")
+    } catch {
+      /* storage blocked */
+    }
+    for (const fn of notifyListeners) fn()
+  }
 
   const { data: conversations, isPending } = useQuery(
     orpc.conversations.list.queryOptions({
@@ -89,6 +122,23 @@ export function InboxView() {
             selected && "hidden md:flex",
           )}
         >
+          {notificationPermission === "default" && !notifyDismissed && (
+            <div className="flex items-start gap-2 border-b bg-muted/40 p-3 text-sm">
+              <BellIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+              <p className="flex-1 text-muted-foreground">
+                Get a browser notification when a visitor writes while this tab is in the
+                background.
+                <span className="mt-2 flex gap-2">
+                  <Button size="xs" onClick={() => void enableNotifications()}>
+                    Turn on
+                  </Button>
+                  <Button size="xs" variant="ghost" onClick={dismissNotify}>
+                    Not now
+                  </Button>
+                </span>
+              </p>
+            </div>
+          )}
           <div className="border-b p-2">
             <Select value={filter} onValueChange={(v) => setParam("state", String(v))}>
               <SelectTrigger className="w-full" aria-label="Filter conversations">
@@ -111,9 +161,29 @@ export function InboxView() {
                 ))}
               </div>
             ) : !conversations?.length ? (
-              <p className="p-6 text-center text-sm text-muted-foreground">
-                No conversations here yet.
-              </p>
+              filter === "open" || filter === "all" ? (
+                <div className="space-y-3 p-6 text-center">
+                  <p className="text-sm font-medium">No conversations yet</p>
+                  <p className="text-sm text-muted-foreground">
+                    When a visitor writes in your widget, the conversation appears here instantly.
+                  </p>
+                  <div className="flex flex-col items-center gap-2">
+                    <Button size="sm" onClick={openTestAgent}>
+                      <MessageCircleQuestionIcon /> Test your agent
+                    </Button>
+                    <Link
+                      href="/dashboard?tab=install"
+                      className="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                    >
+                      Put the widget on your site
+                    </Link>
+                  </div>
+                </div>
+              ) : (
+                <p className="p-6 text-center text-sm text-muted-foreground">
+                  Nothing {FILTERS.find((f) => f.value === filter)?.label.toLowerCase()} right now.
+                </p>
+              )
             ) : (
               <ul>
                 {conversations.map((c) => (

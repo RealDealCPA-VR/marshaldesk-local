@@ -56,12 +56,23 @@ function postToHost(message: Record<string, unknown>) {
     window.parent.postMessage({ source: "marshaldesk", ...message }, "*")
 }
 
-export function WidgetApp({ workspaceId }: { workspaceId: string }) {
+export function WidgetApp({
+  workspaceId,
+  inline = false,
+}: {
+  workspaceId: string
+  inline?: boolean
+}) {
   const [session] = useState(() => new VisitorSession(workspaceId))
   const client = session.client
   const [status, setStatus] = useState<Status>("booting")
   const [config, setConfig] = useState<WidgetConfig | null>(null)
-  const [open, setOpen] = useState(false)
+  const [open, setOpenState] = useState(inline)
+  const [unread, setUnread] = useState(0)
+  const setOpen = useCallback((next: boolean) => {
+    setOpenState(next)
+    if (next) setUnread(0)
+  }, [])
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [state, setState] = useState<ConversationState | null>(null)
   const [messages, setMessages] = useState<WidgetViewMessage[]>([])
@@ -125,7 +136,7 @@ export function WidgetApp({ workspaceId }: { workspaceId: string }) {
     }
     window.addEventListener("message", onMessage)
     return () => window.removeEventListener("message", onMessage)
-  }, [client, session])
+  }, [client, session, setOpen])
 
   const upsert = useCallback((m: WidgetViewMessage) => {
     setMessages((prev) => {
@@ -143,6 +154,10 @@ export function WidgetApp({ workspaceId }: { workspaceId: string }) {
     switch (event.type) {
       case "message.created": {
         upsert(toView(event.message))
+        // A reply while the panel is minimized shows a count on the launcher.
+        if (!open && (event.message.role === "agent" || event.message.role === "member")) {
+          setUnread((n) => n + 1)
+        }
         if (event.message.role === "agent") {
           setStreaming(null)
           setThinking(false)
@@ -210,14 +225,17 @@ export function WidgetApp({ workspaceId }: { workspaceId: string }) {
 
   async function requestHuman() {
     const res = await client.widget.requestHuman().catch(() => null)
-    if (res?.state) setState(res.state)
+    if (!res?.state) return
+    setState(res.state)
+    // Pick up the conversation (and its handoff notice) if this started a new one.
+    if (res.conversationId !== conversationId) void boot()
   }
 
   if (status !== "ready" || !config) return null
 
   return (
     <WidgetView
-      variant="frame"
+      variant={inline ? "inline" : "frame"}
       config={config}
       open={open}
       onOpenChange={setOpen}
@@ -229,7 +247,9 @@ export function WidgetApp({ workspaceId }: { workspaceId: string }) {
       language={language}
       onSend={send}
       onTyping={(active) => sendRealtime({ type: "typing", active })}
-      onRequestHuman={conversationId ? requestHuman : undefined}
+      onRequestHuman={requestHuman}
+      unreadCount={unread}
+      onEscape={() => postToHost({ type: "close" })}
     />
   )
 }

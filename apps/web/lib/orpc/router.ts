@@ -25,9 +25,11 @@ import {
   handoff,
   memberReply,
   readySourceCount,
+  startWaitingConversation,
 } from "../conversations"
 import { hostOf, isHostAllowed, isLocalHost } from "../domains"
 import { realtimePublicUrl } from "../env"
+import { systemStatus } from "../system-status"
 import { callJobs } from "../jobs"
 import {
   avatarUrl,
@@ -80,8 +82,12 @@ const memberOs = os.use(withMember)
 const visitorOs = os.use(withVisitor)
 
 async function workspaceView(workspaceId: string) {
-  const ws = await db.workspace.findUniqueOrThrow({ where: { id: workspaceId } })
-  return toWorkspace(ws, await readySourceCount(workspaceId))
+  const [ws, ready, answered] = await Promise.all([
+    db.workspace.findUniqueOrThrow({ where: { id: workspaceId } }),
+    readySourceCount(workspaceId),
+    db.agentTurn.findFirst({ where: { workspaceId, outcome: "answered" }, select: { id: true } }),
+  ])
+  return toWorkspace(ws, ready, answered !== null)
 }
 
 async function ticket(
@@ -186,6 +192,14 @@ const workspace = {
     if (previous && previous !== input.key)
       await deleteObject(BUCKETS.avatars, previous).catch(() => {})
     await publish("workspace", context.workspace.id, { type: "workspace.updated" })
+    return workspaceView(context.workspace.id)
+  }),
+
+  dismissChecklist: memberOs.workspace.dismissChecklist.handler(async ({ context, input }) => {
+    await db.workspace.update({
+      where: { id: context.workspace.id },
+      data: { checklistDismissedAt: input.dismissed ? new Date() : null },
+    })
     return workspaceView(context.workspace.id)
   }),
 
@@ -401,6 +415,10 @@ const conversations = {
   }),
 }
 
+const system = {
+  status: memberOs.system.status.handler(() => systemStatus()),
+}
+
 const realtime = {
   ticket: memberOs.realtime.ticket.handler(async ({ context, input }) => {
     if (input.room === "workspace") {
@@ -423,13 +441,16 @@ const widget = {
     const ws = await db.workspace.findUnique({ where: { id: input.workspaceId } })
     if (!ws) throw new ORPCError("NOT_FOUND")
     const host = hostOf(input.origin)
-    if (!isHostAllowed(host, ws.allowedDomains)) {
+    // The dashboard's own "Test your agent" panel runs the real widget on the app's origin.
+    const selfHost = hostOf(context.origin)
+    const isSelf = host !== null && host === selfHost
+    if (!isSelf && !isHostAllowed(host, ws.allowedDomains)) {
       throw new ORPCError("FORBIDDEN", {
         message: "This site is not an allowed domain for this widget.",
       })
     }
     // Development localhost never marks the snippet as installed.
-    if (host && !isLocalHost(host) && !ws.snippetInstalledAt) {
+    if (host && !isSelf && !isLocalHost(host) && !ws.snippetInstalledAt) {
       await db.workspace.update({ where: { id: ws.id }, data: { snippetInstalledAt: new Date() } })
       await publish("workspace", ws.id, { type: "workspace.updated" })
     }
@@ -495,7 +516,10 @@ const widget = {
 
   requestHuman: visitorOs.widget.requestHuman.handler(async ({ context }) => {
     const open = await findOpenConversation(context.workspace.id, context.visitor.id)
-    if (!open) return { conversationId: null, state: null }
+    if (!open) {
+      const c = await startWaitingConversation(context.workspace.id, context.visitor.id)
+      return { conversationId: c.id, state: c.state }
+    }
     const c = open.state === "ai" ? await handoff(open.id, "visitor_requested") : open
     return { conversationId: c.id, state: c.state }
   }),
@@ -522,5 +546,5 @@ const widget = {
   }),
 }
 
-export const router = os.router({ me, workspace, sources, conversations, realtime, widget })
+export const router = os.router({ me, workspace, sources, conversations, system, realtime, widget })
 export type AppRouter = typeof router

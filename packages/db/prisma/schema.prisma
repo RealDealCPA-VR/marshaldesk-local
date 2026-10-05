@@ -94,6 +94,8 @@ model Workspace {
   allowedDomains     String[]       @default([])
   suggestedQuestions String[]       @default([])
   snippetInstalledAt DateTime?
+  /// The owner hid the getting-started checklist.
+  checklistDismissedAt DateTime?
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
 

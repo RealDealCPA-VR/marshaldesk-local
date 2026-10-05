@@ -10,9 +10,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   FileTextIcon,
   Loader2Icon,
+  MessageCircleQuestionIcon,
   PlusIcon,
   RotateCwIcon,
   ScanTextIcon,
+  SparklesIcon,
   TrashIcon,
   UploadIcon,
 } from "lucide-react"
@@ -35,6 +37,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { client, orpc } from "@/lib/orpc/client"
 import { cn } from "@/lib/utils"
+import { useTestAgent } from "../test-agent"
 
 function formatBytes(n: number) {
   if (n < 1024) return `${n} B`
@@ -93,6 +96,7 @@ function StatusBadge({ source, justReady }: { source: Source; justReady: boolean
 export function KnowledgePanel({ workspace }: { workspace: Workspace }) {
   const queryClient = useQueryClient()
   const { data: sources, isPending } = useQuery(orpc.sources.list.queryOptions())
+  const { openTestAgent } = useTestAgent()
   const [uploading, setUploading] = useState<string[]>([])
   const [textOpen, setTextOpen] = useState(false)
   const [chunksFor, setChunksFor] = useState<Source | null>(null)
@@ -148,6 +152,23 @@ export function KnowledgePanel({ workspace }: { workspace: Workspace }) {
     onError: (err) => toast.error(err.message),
   })
 
+  // A one-click sample, so a new owner can watch the agent work before writing anything.
+  const sample = useMutation({
+    mutationFn: async () => {
+      const res = await fetch("/samples/northwind-help.md")
+      if (!res.ok) throw new Error("Could not load the sample")
+      return client.sources.createText({
+        title: "Sample: Northwind help center",
+        text: await res.text(),
+      })
+    },
+    onSuccess: () => {
+      void refresh()
+      toast.success("Sample added. It is ready to answer in a few seconds.")
+    },
+    onError: (err) => toast.error(err.message),
+  })
+
   const retry = useMutation({
     mutationFn: (id: string) => client.sources.retry({ id }),
     onSuccess: () => void refresh(),
@@ -183,7 +204,31 @@ export function KnowledgePanel({ workspace }: { workspace: Workspace }) {
         </div>
       </div>
 
+      {workspace.readySourceCount > 0 && !workspace.setup.testedAgent && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-success/40 bg-success/5 p-4">
+          <p className="text-sm">
+            <span className="font-medium">Your agent can answer now.</span>{" "}
+            <span className="text-muted-foreground">
+              Ask it something your sources cover, and something they do not.
+            </span>
+          </p>
+          <Button size="sm" onClick={openTestAgent}>
+            <MessageCircleQuestionIcon /> Test your agent
+          </Button>
+        </div>
+      )}
+
       <div
+        role="button"
+        tabIndex={0}
+        aria-label="Choose files to upload, or drop them here"
+        onClick={() => fileRef.current?.click()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault()
+            fileRef.current?.click()
+          }
+        }}
         onDragOver={(e) => {
           e.preventDefault()
           setDragging(true)
@@ -195,11 +240,11 @@ export function KnowledgePanel({ workspace }: { workspace: Workspace }) {
           void uploadFiles(Array.from(e.dataTransfer.files))
         }}
         className={cn(
-          "rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground transition-colors",
+          "cursor-pointer rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground transition-colors hover:bg-muted/30 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
           dragging && "border-foreground/40 bg-muted/40",
         )}
       >
-        Drop files here
+        Drop files here, or click to choose. PDF, Markdown or TXT.
         {uploading.length > 0 && (
           <p className="mt-2 inline-flex items-center gap-2 text-foreground">
             <Loader2Icon className="size-4 animate-spin" /> Uploading {uploading.join(", ")}
@@ -216,10 +261,20 @@ export function KnowledgePanel({ workspace }: { workspace: Workspace }) {
         ) : !sources?.length ? (
           <div className="rounded-xl border p-8 text-center">
             <p className="text-sm font-medium">No sources yet</p>
-            <p className="mt-1 text-sm text-muted-foreground">
+            <p className="mx-auto mt-1 max-w-lg text-sm text-muted-foreground">
               Until a source is ready the agent stays quiet: the widget works as live chat and every
-              conversation waits for you.
+              conversation waits for you. Upload your FAQ, policies or product docs.
             </p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-4"
+              onClick={() => sample.mutate()}
+              disabled={sample.isPending}
+            >
+              {sample.isPending ? <Loader2Icon className="animate-spin" /> : <SparklesIcon />}
+              Try it with a sample help center
+            </Button>
           </div>
         ) : (
           <ul className="divide-y rounded-xl border">
@@ -309,8 +364,14 @@ export function KnowledgePanel({ workspace }: { workspace: Workspace }) {
           </p>
         </div>
         {workspace.suggestedQuestions.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            None yet. They appear once a source is ready.
+          <p className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+            {workspace.readySourceCount > 0 ? (
+              <>
+                <Loader2Icon className="size-3.5 animate-spin" /> Writing them from your sources…
+              </>
+            ) : (
+              "None yet. They appear once a source is ready."
+            )}
           </p>
         ) : (
           <ul className="grid gap-2 sm:grid-cols-2">

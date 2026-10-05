@@ -97,26 +97,17 @@ async function main() {
     await page.getByLabel("Business name").fill("Northwind Outfitters")
     await shot(page, "05-onboarding")
     await page.getByRole("button", { name: "Continue" }).click()
-    await page.waitForURL(/\/dashboard$/, { timeout: 20_000 })
-    await page.getByRole("heading", { name: "Widget" }).waitFor()
-  })
-
-  await step("Home: widget settings with live preview and autosave", async () => {
-    await page.getByLabel("Greeting").fill("Hi! Ask us about orders, shipping or returns.")
-    await page.getByRole("button", { name: "Use #16a34a" }).click()
-    await page.getByText("Saved").waitFor({ timeout: 10_000 })
-    await shot(page, "06-home-widget")
-    await page.reload()
-    await page.getByLabel("Greeting").waitFor()
-    const greeting = await page.getByLabel("Greeting").inputValue()
-    if (!greeting.startsWith("Hi! Ask us"))
-      throw new Error(`greeting did not survive reload: ${greeting}`)
+    await page.waitForURL(/\/dashboard(\?|$)/, { timeout: 20_000 })
+    // First run: the checklist, and the knowledge base is the open tab.
+    await page.getByRole("heading", { name: "Get set up" }).waitFor()
+    await page.getByRole("heading", { name: "Knowledge base" }).waitFor()
+    await page.getByText("0 of 4 done").waitFor()
+    await shot(page, "05b-first-run")
     workspaceId = (await page.evaluate(() => fetch("/api/v1/workspace").then((r) => r.json()))).id
   })
 
   await step("Knowledge base: upload, watch it become ready, preview chunks", async () => {
     await page.getByRole("tab", { name: "Knowledge base" }).click()
-    await page.waitForURL(/tab=knowledge/)
     await page
       .locator('input[type="file"]')
       .setInputFiles(join(here, "../../scripts/fixtures/northwind-help.md"))
@@ -135,12 +126,50 @@ async function main() {
     }
   })
 
+  await step("Test your agent from the dashboard", async () => {
+    await page.getByText("Your agent can answer now.").waitFor({ timeout: 30_000 })
+    await shot(page, "07b-ready-callout")
+    await page.getByRole("button", { name: "Test your agent" }).first().click()
+    const handle = await page.waitForSelector("iframe[title='Test your agent']", {
+      timeout: 15_000,
+    })
+    const tf = (await handle.contentFrame())!
+    const input = tf.getByPlaceholder("Write a message…")
+    await input.waitFor({ timeout: 20_000 })
+    await input.fill("How do I reset my password?")
+    await input.press("Enter")
+    await tf
+      .getByText(/Forgot password/i)
+      .first()
+      .waitFor({ timeout: 90_000 })
+    await sleep(1200)
+    await shot(page, "07c-test-agent")
+    await page.keyboard.press("Escape")
+    await page.getByText("2 of 4 done").waitFor({ timeout: 15_000 })
+  })
+
+  await step("Home: widget settings with live preview and autosave", async () => {
+    await page.getByRole("tab", { name: "Widget" }).click()
+    await page.getByLabel("Greeting").waitFor()
+    await page.getByLabel("Greeting").fill("Hi! Ask us about orders, shipping or returns.")
+    await page.getByRole("button", { name: "Use #16a34a" }).click()
+    await page.getByText("Saved").waitFor({ timeout: 10_000 })
+    await shot(page, "06-home-widget")
+    await page.reload()
+    await page.getByLabel("Greeting").waitFor()
+    const greeting = await page.getByLabel("Greeting").inputValue()
+    if (!greeting.startsWith("Hi! Ask us"))
+      throw new Error(`greeting did not survive reload: ${greeting}`)
+    await page.getByText("3 of 4 done").waitFor({ timeout: 15_000 })
+  })
+
   await step("Install tab shows a highlighted snippet", async () => {
     await page.getByRole("tab", { name: "Install" }).click()
     await page.getByText("Copy snippet").waitFor()
-    await sleep(500)
-    const selected = await page.getByRole("tab", { selected: true }).textContent()
-    if (selected?.trim() !== "Install") throw new Error(`selected tab is "${selected}"`)
+    await page.getByRole("tab", { name: "Install", selected: true }).waitFor()
+    await page.getByRole("tab", { name: "WordPress" }).click()
+    await page.getByText(/WPCode/).waitFor()
+    await sleep(400)
     await shot(page, "09-install")
   })
 
@@ -196,10 +225,16 @@ async function main() {
     await f.getByPlaceholder("Write a message…").press("Enter")
     await f.getByText(/connecting you with the team/).waitFor({ timeout: 60_000 })
     await page.getByText(/Waiting for you/).waitFor({ timeout: 20_000 })
+    // The visitor minimizes the chat; the reply shows up as a count on the launcher.
+    await f.getByRole("button", { name: "Minimize chat" }).click()
     await page
       .getByLabel("Reply", { exact: true })
       .fill("Hi, this is Uma from the team. How can I help?")
     await page.keyboard.press("Enter")
+    await f.getByRole("button", { name: /1 new/ }).waitFor({ timeout: 15_000 })
+    await sleep(300)
+    await shot(site, "14a-widget-unread")
+    await f.getByRole("button", { name: /1 new/ }).click()
     await f
       .getByText("Hi, this is Uma from the team.", { exact: false })
       .waitFor({ timeout: 15_000 })
@@ -247,7 +282,44 @@ async function main() {
     await mf.getByPlaceholder(/Write a message/).waitFor()
     await sleep(400)
     await shot(m, "18-widget-mobile")
+    // A person, before writing anything.
+    await mf.getByRole("button", { name: "Talk to a person" }).tap()
+    await mf.getByText(/connecting you with the team/).waitFor({ timeout: 20_000 })
     await mobile.close()
+  })
+
+  await step("Forgot password: reset with an emailed code, land signed in", async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    const p = await ctx.newPage()
+    watch(p, "reset")
+    await p.goto(`${BASE}/auth/sign-in`)
+    await p.getByLabel("Email").fill(email)
+    await p.getByRole("button", { name: "Forgot password?" }).click()
+    const count = async () => {
+      const r = await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:"${email}"`)}`)
+      const d = (await r.json()) as {
+        messages: { Subject: string }[]
+        messages_count?: number
+        total?: number
+      }
+      return { n: d.messages_count ?? d.total ?? 0, newest: d.messages[0]?.Subject ?? "" }
+    }
+    const before = (await count()).n
+    await p.getByRole("button", { name: "Send code" }).click()
+    await p.getByLabel("New password").waitFor()
+    let code = ""
+    for (let i = 0; i < 30 && !code; i++) {
+      const c = await count()
+      if (c.n > before) code = c.newest.slice(0, 6)
+      else await sleep(1000)
+    }
+    if (!code) throw new Error("no reset code")
+    await p.keyboard.type(code)
+    await p.getByLabel("New password").fill("another-strong-password")
+    await shot(p, "19-reset-password")
+    await p.getByRole("button", { name: "Set new password and sign in" }).click()
+    await p.waitForURL(/\/dashboard/, { timeout: 20_000 })
+    await ctx.close()
   })
 
   await browser.close()

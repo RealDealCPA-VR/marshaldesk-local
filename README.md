@@ -91,22 +91,33 @@ This walk-through takes you from an empty install to a widget on a website answe
 
 **Signing in later:** use **Sign in** on the landing page with your email and password. You can also type your email and click **Email me a sign-in link**. The link arrives in Mailpit and works for 5 minutes. Links are only sent to existing accounts. **Google sign-in** appears once you add your own Google OAuth client (see [Configuration](#-configuration)).
 
+**Forgot your password?** Click **Forgot password?** next to the password field, enter your email, and type the 6-digit code from Mailpit with a new password. You are signed straight in.
+
+<img src="docs/screenshots/reset-password.png" alt="Reset password with an emailed code" width="60%">
+
 ### Step 2 · Name your business
 
 Right after verifying, MarshalDesk asks for your **business name**. This creates your **workspace** and is the name visitors see at the top of the widget. You can change it later.
 
 <img src="docs/screenshots/onboarding.png" alt="Name your business" width="70%">
 
-You land on the dashboard. The sidebar has two places: **Home** (setup) and **Inbox** (conversations). Your profile menu at the bottom has the light, dark and system theme switch and **Sign out**.
+You land on **Home**, opened at the **Knowledge base** tab, because that's where the work starts. At the top is a **Get set up** checklist with four steps: teach the agent, make the widget yours, ask your agent a question, and put it on your website. Steps tick themselves off from what you've actually done (a ready source, a real answer, the widget seen on your site). The next step always has a button that takes you there. Hide the checklist with **×** when you're done.
+
+<img src="docs/screenshots/first-run.png" alt="First run: the getting-started checklist" width="85%">
+
+The sidebar has two places: **Home** (setup) and **Inbox** (conversations). Your profile menu at the bottom has the light, dark and system theme switch and **Sign out**.
+
+> 🚦 **If Home shows a red banner**, MarshalDesk can't reach its AI models: the chat gateway or the embedding service. The banner says exactly what's wrong and how to fix it. Until it's fixed, every question is handed to you instead of being answered. It is checked every minute.
 
 ### Step 3 · Teach the agent (knowledge base)
 
 The agent knows **nothing** until you give it sources. Until at least one source is **Ready**, the widget works as plain live chat and every conversation waits for you.
 
-1. Go to **Home → Knowledge base**.
-2. Add knowledge in either of two ways:
-   - **Upload files:** click **Upload files**, or drag files onto the drop zone. **PDF, Markdown (.md) and plain text (.txt)** up to **50 MB** each. Files go straight from your browser to storage; they never pass through the app server.
+1. Go to **Home → Knowledge base** (a new workspace opens here).
+2. Add knowledge in any of three ways:
+   - **Upload files:** click **Upload files**, or click or drag files onto the drop zone. **PDF, Markdown (.md) and plain text (.txt)** up to **50 MB** each. Files go straight from your browser to storage; they never pass through the app server.
    - **Add text:** click **Add text**, give it a title, and paste anything: an FAQ, a policy, a product description.
+   - **Just exploring?** On an empty knowledge base, click **Try it with a sample help center**. It adds a complete help center for a fictional outdoor store, ready in seconds.
 3. Watch the status change, live, with no refresh needed:
 
    | Status | Meaning |
@@ -123,11 +134,23 @@ The agent knows **nothing** until you give it sources. Until at least one source
 
 **Other actions on each source:** **Process again** (re-index it, for example after changing models) and **Delete** (removes the file, its passages and its effect on suggested questions).
 
+#### Test your agent right away
+
+As soon as a source is ready, a green **Your agent can answer now** bar appears. Click **Test your agent**; the same button is always at the top right of Home. A panel slides in with **your real widget**, so you can ask what your visitors would ask:
+
+- something your sources cover, which it answers with the steps from your document;
+- something they don't, which it hands to you instead of guessing;
+- "what's 5 × 5?", which it politely refuses.
+
+<img src="docs/screenshots/test-agent.png" alt="Testing the agent from the dashboard" width="85%">
+
+Test chats are real conversations, so they show up in your Inbox (the visitor's current page reads "Dashboard test chat") with the full **How the agent handled this** breakdown. **Start over** begins a fresh conversation. **Escape** or **×** closes the panel. While the panel is open, your own test messages don't trigger new-message alerts.
+
 > 💡 **Tips for sources the agent answers well from**
 > - Use headings (`#`, `##`) in Markdown. They become the passage titles the agent searches.
 > - One topic per section: "Refund policy", "Shipping times", "Reset your password".
 > - Write the facts you want repeated: prices, time limits, steps. The agent never fills gaps.
-> - Want to try it first? Upload [`scripts/fixtures/northwind-help.md`](scripts/fixtures/northwind-help.md), a complete sample help center.
+> - Want an example of a well-structured source? See [`scripts/fixtures/northwind-help.md`](scripts/fixtures/northwind-help.md), the same sample the **Try it with a sample help center** button uses.
 
 ### Step 4 · Style the widget
 
@@ -148,7 +171,7 @@ Go to **Home → Widget**. Everything **saves automatically**; watch for *Saving
 
 ### Step 5 · Put the widget on a website
 
-Go to **Home → Install**. You get one line of HTML:
+Go to **Home → Install**. It walks you through three numbered steps. First, **copy your snippet**, one line of HTML:
 
 ```html
 <script src="http://localhost:8080/embed.js" data-workspace="YOUR_WORKSPACE_ID" async></script>
@@ -158,13 +181,17 @@ Go to **Home → Install**. You get one line of HTML:
 
 **Try it right now on the demo site:** click **Open demo site**. It opens a sample store, *Northwind Outfitters*, on a different address (`localhost:8090`) with your widget already embedded, exactly as it would load on a customer's site.
 
-**On your own website:**
+Then, **add it to your site**: pick your platform (**Any website, WordPress, Shopify, Webflow, Squarespace, Wix** or **Google Tag Manager**) and follow the exact clicks shown for it.
 
-1. Click **Copy snippet** and paste it just before `</body>` on every page. Most site builders (WordPress, Webflow, Squarespace, Shopify) have a "custom code in footer" setting for this.
-2. Add your site's domain under **Home → Widget → Allowed domains**.
-3. Make sure your website's visitors can reach MarshalDesk. A site on the internet can't load `http://localhost:8080`, so follow [Step 8](#step-8--go-live-on-the-internet) first, and the snippet will automatically use your public address.
+Finally, **check that it's ready**. Three live checks tell you what's still missing:
 
-The **Status** box on the Install tab tells you when the widget was first seen on an allowed domain (loading it on localhost doesn't count).
+| Check | Turns green when |
+|---|---|
+| The agent has at least one ready source | A source in the knowledge base is **Ready** |
+| Your site's domain is allowed | You've added it under **Home → Widget → Allowed domains** |
+| The widget has been seen on your site | A visitor's browser first loads it from an allowed domain (localhost doesn't count) |
+
+If your public address is still `localhost`, a yellow note warns you that the snippet only works on this computer. Follow [Step 8](#step-8--go-live-on-the-internet) and the snippet updates itself to your public address.
 
 ### Step 6 · What your visitors see
 
@@ -173,18 +200,22 @@ The **Status** box on the Install tab tells you when the widget was first seen o
 - A round **chat button** in the corner. Clicking it opens the panel with your greeting and, when the agent is on, your **suggested questions** to tap.
 - **Answers stream in** word by word, formatted with lists and bold where helpful, in the **visitor's language**. Ask in German and you get German, even if your sources are in English.
 - If the answer isn't in your sources, the visitor sees *"I'm connecting you with the team. Someone will reply here as soon as they can."* The agent does not improvise.
-- A **Talk to a person** link sits above the message box once the conversation has started, while the agent is handling it.
+- A **Talk to a person** link sits above the message box whenever the agent is on. Visitors can use it even before they write anything, and the conversation goes straight to you.
+- If they minimize the chat and a reply arrives, the launcher shows a **red count** of new replies.
+- <kbd>Esc</kbd> closes the panel.
 - When you reply, your message appears **instantly** with your name above it. If their tab is in the background, they hear a short chime.
 - **Typing dots** show when you're typing, and when the agent is working.
 - On a phone, the widget fills the screen.
 
-<img src="docs/screenshots/widget-mobile.png" alt="Widget on a phone" width="220">
+<img src="docs/screenshots/widget-unread.png" alt="Unread reply count on the minimized widget" width="60%"> <img src="docs/screenshots/widget-mobile.png" alt="Widget on a phone" width="220">
 
 Visitors never sign up. MarshalDesk remembers them anonymously in that browser and records only approximate information: city or region (from the time zone, or geo headers if a proxy provides them), local time, language, device, browser and current page. **Raw IP addresses are never stored.**
 
 ### Step 7 · Work the inbox
 
-Go to **Inbox**. New conversations and messages appear live. The sidebar shows how many conversations have unread messages, and so does the browser tab title, for example `(2) Inbox`.
+Go to **Inbox**. New conversations and messages appear live. The number next to **Inbox** in the sidebar counts the conversations that **need a reply from you**: waiting ones, plus ones you've taken over that have new messages. The browser tab title shows unread conversations, for example `(2) Inbox`. If a visitor writes while you're elsewhere in the dashboard, a toast appears with an **Open** button that jumps straight to the conversation.
+
+An empty inbox gives you two ways to see it work: **Test your agent**, or a link to install the widget.
 
 <img src="docs/screenshots/inbox-human.png" alt="Inbox with a conversation the owner took over" width="85%">
 
@@ -206,7 +237,8 @@ Go to **Inbox**. New conversations and messages appear live. The sidebar shows h
 - **Close:** ends the conversation. Conversations also close on their own after **24 hours** with no messages.
 - **How the agent handled this:** click it under any visitor message to see the classification (support, small talk, off-topic or asking for a person), the outcome, the best match score (it needs **0.5** to answer), every passage it considered and whether it was used, the models used, and the timings.
 - **Filter** the list with the dropdown: Open, Waiting, With you, With the agent, Closed or All. Your filter and the selected conversation are in the URL, so refreshing or sharing the link keeps them.
-- **Notifications:** new visitor messages play a chime unless you're looking at that conversation. Click the 🔔 bell to also get **browser notifications** when the tab is in the background.
+- **Notifications:** new visitor messages play a chime unless you're looking at that conversation. The first time you open the inbox, it offers to **turn on browser notifications** so you hear about visitors while the tab is in the background. Click **Turn on**, or later use the 🔔 bell in the top right. Clicking a notification opens that conversation.
+- The reply box tells you what will happen: *"Reply to take over"* while the agent is handling it, *"The visitor is waiting for your reply"* after a handoff. <kbd>Enter</kbd> sends and <kbd>Shift</kbd>+<kbd>Enter</kbd> adds a new line.
 
 <img src="docs/screenshots/inbox-dark.png" alt="Inbox in dark mode" width="85%">
 
@@ -421,7 +453,7 @@ pnpm --filter @marshaldesk/shared test:chunker      # the chunker unit test
 
 ```sh
 node scripts/e2e-env.mjs                            # point the tests at the Docker stack
-pnpm --filter @marshaldesk/e2e smoke                # 39 checks: auth, uploads, all 13 agent cases,
+pnpm --filter @marshaldesk/e2e smoke                # 44 checks: auth, uploads, all 13 agent cases,
                                                     # handoff, live updates, workspace isolation, jobs
 pnpm --filter @marshaldesk/e2e exec playwright install chromium
 pnpm --filter @marshaldesk/e2e ui                   # headless browser walk-through with screenshots
@@ -443,6 +475,12 @@ Another program is using port 8080. Set `APP_PORT=8081` and `PUBLIC_URL=http://l
 <summary><b>I never got the verification code</b></summary>
 
 Locally, emails don't go to your real inbox. Open **http://localhost:8025** (Mailpit). For real email, set the `SMTP_*` variables.
+</details>
+
+<details>
+<summary><b>Home shows a red "cannot reach its AI models" banner</b></summary>
+
+The banner names the address it tried and the error. Either the gateway machine is off or unreachable (on a tailnet, check that this PC is connected), `AI_BASE_URL` is wrong, or a model named in `AI_MODEL_*` doesn't exist on the gateway; the banner lists the ones that do. After fixing `.env`, run `docker compose up -d`. The banner clears within a minute.
 </details>
 
 <details>

@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input"
 import { authClient } from "@/lib/auth-client"
 import { OtpStep } from "./otp-step"
 import { PasswordInput } from "./password-input"
+import { ResetPassword } from "./reset-password"
 import { OrContinueWith, SocialButtons } from "./social-buttons"
 
 // Same password rule as sign-up, so the two never diverge.
@@ -24,6 +25,7 @@ export function SignInForm({ googleEnabled, next }: { googleEnabled: boolean; ne
   const router = useRouter()
   const [error, setError] = useState<string | null>(null)
   const [verifyEmail, setVerifyEmail] = useState<string | null>(null)
+  const [resetting, setResetting] = useState(false)
   const form = useForm({
     resolver: zodResolver(schema),
     defaultValues: { email: "", password: "" },
@@ -53,6 +55,15 @@ export function SignInForm({ googleEnabled, next }: { googleEnabled: boolean; ne
   }
 
   if (verifyEmail) return <OtpStep email={verifyEmail} next={next} />
+  if (resetting) {
+    return (
+      <ResetPassword
+        initialEmail={form.getValues("email")}
+        next={next}
+        onBack={() => setResetting(false)}
+      />
+    )
+  }
 
   return (
     <div>
@@ -75,7 +86,16 @@ export function SignInForm({ googleEnabled, next }: { googleEnabled: boolean; ne
             <FieldError errors={[form.formState.errors.email]} />
           </Field>
           <Field data-invalid={Boolean(form.formState.errors.password)}>
-            <FieldLabel htmlFor="password">Password</FieldLabel>
+            <div className="flex items-center justify-between">
+              <FieldLabel htmlFor="password">Password</FieldLabel>
+              <button
+                type="button"
+                onClick={() => setResetting(true)}
+                className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              >
+                Forgot password?
+              </button>
+            </div>
             <PasswordInput
               id="password"
               autoComplete="current-password"

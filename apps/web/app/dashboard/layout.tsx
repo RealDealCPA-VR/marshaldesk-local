@@ -1,6 +1,7 @@
 import type { Metadata } from "next"
 import { redirect } from "next/navigation"
 import { AppSidebar } from "@/components/dashboard/app-sidebar"
+import { TestAgentProvider } from "@/components/dashboard/test-agent"
 import { WorkspaceRealtime } from "@/components/dashboard/workspace-realtime"
 import { AppProviders } from "@/components/providers"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
@@ -26,10 +27,12 @@ export default async function DashboardLayout({ children }: { children: React.Re
   return (
     <AppProviders>
       <WorkspaceRealtime workspaceId={member.workspaceId}>
-        <SidebarProvider>
-          <AppSidebar user={user} workspaceName={member.workspace.name} />
-          <SidebarInset className="min-w-0">{children}</SidebarInset>
-        </SidebarProvider>
+        <TestAgentProvider workspaceId={member.workspaceId}>
+          <SidebarProvider>
+            <AppSidebar user={user} workspaceName={member.workspace.name} />
+            <SidebarInset className="min-w-0">{children}</SidebarInset>
+          </SidebarProvider>
+        </TestAgentProvider>
       </WorkspaceRealtime>
     </AppProviders>
   )
