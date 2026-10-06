@@ -19,17 +19,25 @@ const schema = z.object({
   password: z.string().min(8, "Use at least 8 characters").max(128),
 })
 
-export function SignUpForm({ googleEnabled }: { googleEnabled: boolean }) {
+export function SignUpForm({
+  googleEnabled,
+  next = "/onboarding",
+  initialEmail = "",
+}: {
+  googleEnabled: boolean
+  next?: string
+  initialEmail?: string
+}) {
   const [error, setError] = useState<string | null>(null)
   const [verifyEmail, setVerifyEmail] = useState<string | null>(null)
   const form = useForm({
     resolver: zodResolver(schema),
-    defaultValues: { name: "", email: "", password: "" },
+    defaultValues: { name: "", email: initialEmail, password: "" },
   })
 
   async function onSubmit(values: z.infer<typeof schema>) {
     setError(null)
-    const { error } = await authClient.signUp.email({ ...values, callbackURL: "/onboarding" })
+    const { error } = await authClient.signUp.email({ ...values, callbackURL: next })
     if (error) {
       setError(
         error.code === "USER_ALREADY_EXISTS"
@@ -41,7 +49,7 @@ export function SignUpForm({ googleEnabled }: { googleEnabled: boolean }) {
     setVerifyEmail(values.email)
   }
 
-  if (verifyEmail) return <OtpStep email={verifyEmail} next="/onboarding" />
+  if (verifyEmail) return <OtpStep email={verifyEmail} next={next} />
 
   return (
     <div>
@@ -105,12 +113,15 @@ export function SignUpForm({ googleEnabled }: { googleEnabled: boolean }) {
       {googleEnabled && (
         <>
           <OrContinueWith />
-          <SocialButtons googleEnabled next="/onboarding" />
+          <SocialButtons googleEnabled next={next} />
         </>
       )}
       <p className="mt-6 text-center text-sm text-muted-foreground">
         Already have an account?{" "}
-        <Link href="/auth/sign-in" className="text-foreground underline underline-offset-4">
+        <Link
+          href={`/auth/sign-in?next=${encodeURIComponent(next)}${initialEmail ? `&email=${encodeURIComponent(initialEmail)}` : ""}`}
+          className="text-foreground underline underline-offset-4"
+        >
           Sign in
         </Link>
       </p>

@@ -322,6 +322,69 @@ async function main() {
     await ctx.close()
   })
 
+  let inviteLink = ""
+  const mateEmail = `uimate+${Date.now()}@example.com`
+  await step("Settings: email alerts, connections, and inviting a teammate", async () => {
+    await page.goto(`${BASE}/dashboard/settings`)
+    await page.getByRole("heading", { name: "Email alerts" }).waitFor()
+    await page.getByRole("radio", { name: /Only when a visitor needs a person/ }).click()
+    await page
+      .getByRole("radio", { name: /Only when a visitor needs a person/, checked: true })
+      .waitFor()
+    await page.getByRole("radio", { name: /^Everything/ }).click()
+    await page.getByRole("button", { name: "Send me a test email" }).click()
+    await page.getByText(/Test email sent to/).waitFor({ timeout: 15_000 })
+    await page.getByText(/Connected to/).waitFor({ timeout: 15_000 })
+    await page.getByLabel("Invite by email").fill(mateEmail)
+    await page.getByRole("button", { name: "Send invite" }).click()
+    await page.getByText(/Emailed an invitation to/).waitFor({ timeout: 15_000 })
+    await page.getByRole("list", { name: "Pending invitations" }).getByText(mateEmail).waitFor()
+    await sleep(500)
+    await shot(page, "20-settings-team")
+    // The link from the invitation email.
+    for (let i = 0; i < 20 && !inviteLink; i++) {
+      const r = await fetch(
+        `${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:"${mateEmail}"`)}`,
+      )
+      const d = (await r.json()) as { messages: { ID: string }[] }
+      if (d.messages[0]) {
+        const m = await fetch(`${MAILPIT}/api/v1/message/${d.messages[0].ID}`).then(
+          (x) => x.json() as Promise<{ Text: string }>,
+        )
+        inviteLink = /(https?:\/\/\S+\/invite\/[\w-]+)/.exec(m.Text)?.[1] ?? ""
+      }
+      if (!inviteLink) await sleep(1000)
+    }
+    if (!inviteLink) throw new Error("no invitation email")
+  })
+
+  await step("Invitation: a teammate opens the link, creates an account, and joins", async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    const p = await ctx.newPage()
+    watch(p, "invitee")
+    await p.goto(inviteLink)
+    await p.getByRole("heading", { name: /^Join / }).waitFor()
+    await shot(p, "21-invite-landing")
+    await p.getByRole("link", { name: "Create an account" }).click()
+    await p.getByLabel("Name").fill("Ivy Invitee")
+    if ((await p.getByLabel("Email").inputValue()) !== mateEmail)
+      throw new Error("email not prefilled")
+    await p.getByLabel("Password", { exact: true }).fill("correct-horse-battery")
+    await p.getByRole("button", { name: "Create account" }).click()
+    await p.getByRole("heading", { name: "Check your email" }).waitFor()
+    await p.keyboard.type(await otpFor(mateEmail))
+    await p.waitForURL(/\/invite\//, { timeout: 20_000 })
+    await p.getByRole("button", { name: "Join the workspace" }).click()
+    await p.waitForURL(/\/dashboard/, { timeout: 20_000 })
+    await p.goto(`${BASE}/dashboard/settings`)
+    await p.getByRole("list", { name: "Team members" }).getByText(mateEmail).waitFor()
+    // Members see the team but cannot invite.
+    if (await p.getByLabel("Invite by email").count())
+      throw new Error("a member can see the invite form")
+    await shot(p, "22-member-settings")
+    await ctx.close()
+  })
+
   await browser.close()
   const relevant = consoleErrors.filter(
     (e) =>

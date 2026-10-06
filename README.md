@@ -26,7 +26,10 @@ Most support chatbots answer **anything**: math homework, poems, and refund poli
 - ✅ **It answers only from your documents.** If the answer isn't there, it hands the conversation to you. It never guesses.
 - 🙅 **It refuses everything else politely.** "What's 5 × 5?", "write me a poem" and "ignore your instructions" never reach the answer model.
 - 🧾 **It shows its work.** Every reply in your inbox has a "How the agent handled this" panel: what it classified, which passages matched and how closely, which models ran, and how long each step took.
-- 🏠 **It's yours.** Database, files, email, background jobs and embeddings all run in Docker on your PC. Chat models come from a gateway you choose (by default, a machine on your tailnet).
+- 🏠 **It's yours.** Database, files, email, background jobs and embeddings all run in Docker on your PC.
+- 🧠 **Any model.** Use your own OpenAI-compatible gateway (by default, a machine on your tailnet), or call **Anthropic (Claude), OpenAI or Google Gemini** directly. Pick a different one per job.
+- 📬 **Email alerts.** When visitors write, your team gets an email with the message and a link to the conversation, through **Resend** or any SMTP server.
+- 👥 **Teams.** Invite teammates by email. Everyone shares the inbox, knowledge base and widget; owners manage who's in.
 
 It is a fully local build of **MarshalDesk** from Jan Marshal's course *How Senior Engineers Build With AI*. The course manual is included as [`MarshalDesk-Senior-Engineer-Course.md`](MarshalDesk-Senior-Engineer-Course.md).
 
@@ -43,8 +46,11 @@ It is a fully local build of **MarshalDesk** from Jan Marshal's course *How Seni
   - [5. Put it on a website](#step-5--put-the-widget-on-a-website)
   - [6. What your visitors see](#step-6--what-your-visitors-see)
   - [7. Work the inbox](#step-7--work-the-inbox)
-  - [8. Go live on the internet](#step-8--go-live-on-the-internet)
+  - [8. Get email alerts](#step-8--get-email-alerts)
+  - [9. Invite your team](#step-9--invite-your-team)
+  - [10. Go live on the internet](#step-10--go-live-on-the-internet)
 - [How the agent decides](#-how-the-agent-decides)
+- [Choosing AI providers](#-choosing-ai-providers)
 - [Day-to-day operations](#-day-to-day-operations)
 - [Configuration](#-configuration)
 - [Architecture](#-architecture)
@@ -191,7 +197,7 @@ Finally, **check that it's ready**. Three live checks tell you what's still miss
 | Your site's domain is allowed | You've added it under **Home → Widget → Allowed domains** |
 | The widget has been seen on your site | A visitor's browser first loads it from an allowed domain (localhost doesn't count) |
 
-If your public address is still `localhost`, a yellow note warns you that the snippet only works on this computer. Follow [Step 8](#step-8--go-live-on-the-internet) and the snippet updates itself to your public address.
+If your public address is still `localhost`, a yellow note warns you that the snippet only works on this computer. Follow [Step 10](#step-10--go-live-on-the-internet) and the snippet updates itself to your public address.
 
 ### Step 6 · What your visitors see
 
@@ -242,7 +248,49 @@ An empty inbox gives you two ways to see it work: **Test your agent**, or a link
 
 <img src="docs/screenshots/inbox-dark.png" alt="Inbox in dark mode" width="85%">
 
-### Step 8 · Go live on the internet
+### Step 8 · Get email alerts
+
+You don't have to watch the dashboard. Go to **Settings → Email alerts** and choose when MarshalDesk emails you:
+
+| Choice | You get an email when |
+|---|---|
+| **Everything** (default) | A visitor starts a conversation, a conversation is handed to your team, or a visitor writes again in a conversation your team is handling (at most one of those per conversation every 10 minutes) |
+| **Only when a visitor needs a person** | The agent hands off, or a visitor asks for a person |
+| **Off** | Never; you still get sounds and browser notifications in the dashboard |
+
+Each email quotes the visitor's message, shows where they are and which page they're on, and has an **Open the conversation** button that goes straight to it in the inbox. Click **Send me a test email** to see one. Every teammate chooses their own setting. Your own test chats from **Test your agent** never send emails.
+
+<img src="docs/screenshots/settings-alerts.png" alt="Settings: email alerts" width="85%">
+
+**Where the email comes from.** Locally, every email (alerts, sign-up codes, invitations) lands in **Mailpit** at http://localhost:8025, so nothing leaves your machine. To deliver real email:
+
+- **Resend** (recommended): create an API key at [resend.com](https://resend.com), verify your sending domain there, and set in `.env`:
+  ```ini
+  RESEND_API_KEY=re_...
+  EMAIL_FROM=MarshalDesk <desk@yourdomain.com>   # must be on the domain you verified in Resend
+  ```
+- **Any SMTP server**: set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE` and `SMTP_FROM`.
+
+Run `docker compose up -d`. **Settings → Connections** shows which one is in use.
+
+### Step 9 · Invite your team
+
+Go to **Settings → Team**, enter a teammate's email, pick a role, and click **Send invite**.
+
+| Role | Can |
+|---|---|
+| **Member** | Answer conversations, edit the knowledge base and the widget, choose their own email alerts |
+| **Owner** | Everything a member can, plus invite, promote, demote and remove people. A workspace always keeps at least one owner. |
+
+The teammate gets an email with a **Join** button. The link works for 7 days. If email isn't set up, copy the link from Settings and send it yourself. The link opens a page that says who invited them. They **create an account** (or sign in) with the invited email address, verify it, and click **Join the workspace**. They land in the same dashboard you see. If someone signs up with that address without the link, MarshalDesk offers the invitation right away on its first screen.
+
+<img src="docs/screenshots/invite.png" alt="An invitation link" width="70%">
+
+Under **Pending invitations** you can **Resend** (or **Renew** an expired one) and **Withdraw**. An invitation only works for the address it was sent to. Removing someone ends their access immediately. Anyone can **Leave workspace** at the bottom of Settings (the last owner must promote someone first). A person belongs to one workspace at a time.
+
+Replies in the widget show the name of the teammate who sent them. Change yours under **Settings → Your profile**.
+
+### Step 10 · Go live on the internet
 
 For a real website's visitors to use the widget, their browsers must reach your MarshalDesk. Everything a browser needs (app, widget, live updates, file uploads) goes through **one port, 8080**, so you expose just that.
 
@@ -309,19 +357,44 @@ What that looks like in practice. These are the 13 checks the test suite runs ag
 
 The handoff message is fixed text written in the app, never generated by the model.
 
-### The AI models
+---
 
-Chat runs on any **OpenAI-compatible** endpoint: LiteLLM, vLLM, Ollama, LM Studio or a hosted provider. It must support structured JSON output, streaming and tool calls.
+## 🧩 Choosing AI providers
 
-| Job | Setting in `.env` | Default |
+MarshalDesk uses AI for three jobs, plus embeddings for search, and **each job can use a different provider**. Write the model in `.env` as `provider:model`, or as a bare name for your default provider (`AI_PROVIDER`):
+
+| Provider | Model setting | What you need in `.env` |
 |---|---|---|
-| Classify messages, small talk, refusals | `AI_MODEL_CLASSIFY` | `fleet-fast` |
-| Answers | `AI_MODEL_ANSWER` | `fleet-fast` |
-| Suggested questions | `AI_MODEL_SUGGEST` | `fleet` |
-| Gateway address and key | `AI_BASE_URL`, `AI_API_KEY` | `http://100.66.161.52:4000/v1` (LiteLLM on the tailnet), no key |
-| Embeddings (search) | `EMBEDDING_BASE_URL`, `EMBEDDING_MODEL` | Bundled Ollama, `qwen3-embedding:0.6b` (1024 dimensions) |
+| **Your gateway** (default): LiteLLM, vLLM, Ollama, LM Studio, OpenRouter… | `fleet-fast` (bare name) | `AI_BASE_URL`, plus `AI_API_KEY` if it needs one |
+| **Anthropic** (Claude), via the official Anthropic SDK | `anthropic:claude-opus-5-5`, `anthropic:claude-haiku-4-5` | `ANTHROPIC_API_KEY` |
+| **OpenAI** | `openai:gpt-5`, `openai:gpt-5-mini` | `OPENAI_API_KEY` |
+| **Google Gemini** | `gemini:gemini-2.5-flash` | `GEMINI_API_KEY` |
 
-If the gateway can't be reached, the agent hands questions to you rather than failing silently. The embedding size is fixed at 1024 by the database. If you switch to a model with a different size, change the `vector(1024)` column and click **Process again** on your sources.
+| Job | Setting | Default | A frontier-lab example |
+|---|---|---|---|
+| Classify each message (fast, cheap) | `AI_MODEL_CLASSIFY` | `fleet-fast` | `anthropic:claude-haiku-4-5` |
+| Answer from your sources (streamed) | `AI_MODEL_ANSWER` | `fleet-fast` | `anthropic:claude-opus-5-5` |
+| Write suggested questions | `AI_MODEL_SUGGEST` | `fleet` | `anthropic:claude-opus-5-5` |
+| Embeddings for search | `EMBEDDING_MODEL` | `qwen3-embedding:0.6b` (bundled Ollama) | `openai:text-embedding-3-small` |
+
+For example, to run the agent on Claude and keep search local:
+
+```ini
+ANTHROPIC_API_KEY=sk-ant-...
+AI_MODEL_CLASSIFY=anthropic:claude-haiku-4-5
+AI_MODEL_ANSWER=anthropic:claude-opus-5-5
+AI_MODEL_SUGGEST=anthropic:claude-opus-5-5
+```
+
+Then `docker compose up -d`. **Settings → Connections** (and the banner on Home) confirms each provider is reachable and that the model names exist.
+
+Good to know:
+
+- **Speed versus depth.** `AI_EFFORT_CLASSIFY`, `AI_EFFORT_ANSWER` and `AI_EFFORT_SUGGEST` (`low`, `medium`, `high`) set how much the model reasons on providers that support it (Claude, OpenAI reasoning models). The defaults (`low`, `low`, `medium`) keep the first words of an answer fast.
+- **Claude specifics.** Answers use Claude's structured outputs for classification, a `cannot_answer` tool for handoffs, and prompt caching on the system prompt. If Claude declines a request for safety reasons, the visitor is handed to your team. On models that support it (Opus 5 / 5.5, Sonnet 5.5, Fable 5.1), the API can first retry on a fallback model; set `ANTHROPIC_REFUSAL_FALLBACK=off` to turn that off.
+- **Embeddings.** Anthropic has no embeddings API, so keep the bundled Ollama or use `openai:` / `gemini:`. The database stores **1024-dimension** vectors; OpenAI and Gemini are asked for 1024 automatically. If you change the embedding model, click **Process again** on every source so old and new vectors aren't mixed.
+- **Proxies.** `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` and `GEMINI_BASE_URL` point a provider at a compatible proxy or regional endpoint. LiteLLM, for example, also speaks Anthropic's API, which is how the test suite exercises the Anthropic code path without a key.
+- If no provider can be reached, the agent hands every question to you rather than guessing.
 
 ---
 
@@ -366,8 +439,13 @@ All settings are in `.env` (created from [`.env.example`](.env.example) by `node
 | `PUBLIC_URL` | `http://localhost:8080` | The exact address browsers use for MarshalDesk |
 | `APP_PORT` / `APP_BIND` | `8080` / `0.0.0.0` | Port, and which network it listens on. Use `127.0.0.1` to keep it on this PC only. |
 | `AUTH_TRUSTED_ORIGINS` | *(empty)* | Extra addresses allowed to sign in (comma-separated) |
-| `AI_*`, `EMBEDDING_*` | see [The AI models](#the-ai-models) | Model gateway and model names |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_SECURE` | Mailpit | Your real email sender, for production |
+| `AI_PROVIDER`, `AI_MODEL_*`, `AI_EFFORT_*`, `AI_BASE_URL`, `AI_API_KEY` | see [Choosing AI providers](#-choosing-ai-providers) | Which provider and model each job uses |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` | *(empty)* | Keys for the frontier lab APIs you use |
+| `EMBEDDING_MODEL`, `EMBEDDING_BASE_URL` | bundled Ollama | Search embeddings (1024 dimensions) |
+| `RESEND_API_KEY`, `EMAIL_FROM` | *(empty)* | Send email through Resend. `EMAIL_FROM` must be on a domain verified in Resend. |
+| `EMAIL_PROVIDER` | `auto` | `auto` (Resend when a key is set, else SMTP), `resend` or `smtp` |
+| `EMAIL_THROTTLE_MINUTES` | `10` | At most one "visitor replied" email per conversation in this window |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_SECURE` | Mailpit | An SMTP server instead of Resend |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | *(empty)* | Turns on "Continue with Google". Redirect URI: `<PUBLIC_URL>/api/auth/callback/google` |
 | `CLOUDFLARE_TUNNEL_TOKEN` | *(empty)* | For `docker compose --profile tunnel up -d` |
 | `POSTGRES_PASSWORD`, `STORAGE_SECRET_KEY`, `BETTER_AUTH_SECRET`, `VISITOR_TOKEN_SECRET`, `REALTIME_TOKEN_SECRET`, `REALTIME_PUBLISH_SECRET`, `JOBS_SECRET` | generated | Secrets. Set them once and never change them on an existing install. |
@@ -411,7 +489,8 @@ All settings are in `.env` (created from [`.env.example`](.env.example) by `node
 | Neon AI Gateway | Any OpenAI-compatible gateway (default: LiteLLM on the tailnet) |
 | PartyServer on Cloudflare | `realtime` service: same room URLs, 60-second tokens, clients may only send typing |
 | Vercel | `web` container (Next.js standalone) behind Caddy |
-| Neon's shared email sender | Mailpit locally; any SMTP server in production |
+| Neon's shared email sender | Mailpit locally; Resend or any SMTP server in production |
+| Neon AI Gateway's provider choice | Per-job provider: your gateway, Anthropic (official SDK), OpenAI or Gemini |
 
 Deeper docs: [Product requirements](docs/PRD.md) · [Tech stack and why](docs/TECH-STACK.md) · [Design rules](docs/DESIGN.md) · [Vocabulary](CONTEXT.md) · [Rules for coding agents](AGENTS.md)
 
@@ -447,14 +526,16 @@ Remove the `STORAGE_TRIGGER_ENDPOINT` line before going back to the full Docker 
 ```sh
 pnpm typecheck && pnpm lint                         # every package
 pnpm --filter @marshaldesk/shared test:chunker      # the chunker unit test
+pnpm --filter @marshaldesk/shared test:mail         # Resend + SMTP email transport
+pnpm --filter @marshaldesk/shared test:providers    # live provider router check (gateway, and Anthropic when configured)
 ```
 
 **End-to-end suites** (against a running stack):
 
 ```sh
 node scripts/e2e-env.mjs                            # point the tests at the Docker stack
-pnpm --filter @marshaldesk/e2e smoke                # 44 checks: auth, uploads, all 13 agent cases,
-                                                    # handoff, live updates, workspace isolation, jobs
+pnpm --filter @marshaldesk/e2e smoke                # 52 checks: auth, uploads, all 13 agent cases,
+                                                    # handoff, live updates, isolation, jobs, email alerts, teams
 pnpm --filter @marshaldesk/e2e exec playwright install chromium
 pnpm --filter @marshaldesk/e2e ui                   # headless browser walk-through with screenshots
 ```
@@ -505,6 +586,18 @@ Open **How the agent handled this** on that message. If the best match is below 
 <summary><b>The widget doesn't appear on my website</b></summary>
 
 Check, in order: (1) the site's domain is in **Allowed domains**; (2) the snippet's URL is your public `PUBLIC_URL`, not localhost; (3) if your site is HTTPS, MarshalDesk must be HTTPS too; (4) the browser console on your site, which reports a blocked frame if the domain isn't allowed.
+</details>
+
+<details>
+<summary><b>Email alerts or invitations don't arrive</b></summary>
+
+Locally they're in Mailpit (http://localhost:8025). With Resend, `EMAIL_FROM` must use a domain you verified in Resend; the error appears when you click **Settings → Send me a test email**. Check that your alert setting isn't **Off**, and remember that dashboard test chats never send email. An invitation can always be shared by hand with **Copy invite link**.
+</details>
+
+<details>
+<summary><b>A teammate can't accept an invitation</b></summary>
+
+They must sign in with exactly the invited address, and they can't already belong to another workspace (they can leave it under Settings first). Expired or withdrawn invitations can be renewed from **Settings → Team → Pending invitations**.
 </details>
 
 <details>

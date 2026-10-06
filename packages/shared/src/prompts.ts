@@ -58,6 +58,7 @@ export const CANNOT_ANSWER_TOOL = {
         reason: { type: "string", description: "Short internal note on what is missing." },
       },
       required: ["reason"],
+      additionalProperties: false,
     },
   },
 }
@@ -115,7 +116,7 @@ export const suggestedQuestionsSchema = {
   type: "object",
   additionalProperties: false,
   properties: {
-    questions: { type: "array", items: { type: "string" }, minItems: 0, maxItems: 4 },
+    questions: { type: "array", items: { type: "string" } },
   },
   required: ["questions"],
 } as const

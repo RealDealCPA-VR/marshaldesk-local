@@ -9,6 +9,11 @@ import {
   memberSchema,
   messageSchema,
   realtimeTicketSchema,
+  emailNotificationsSchema,
+  invitationPreviewSchema,
+  invitationSchema,
+  memberRoleSchema,
+  teamMemberSchema,
   systemStatusSchema,
   sourceSchema,
   updateWorkspaceSchema,
@@ -25,9 +30,89 @@ const presignedUploadSchema = z.object({
   headers: z.record(z.string(), z.string()),
 })
 
+const inviteResultSchema = z.object({
+  invitation: invitationSchema,
+  /** The link to share by hand if email is not set up. */
+  inviteUrl: z.string(),
+  emailed: z.boolean(),
+  emailError: z.string().nullable(),
+})
+
 export const contract = {
   me: {
     get: oc.route({ method: "GET", path: "/me" }).output(memberSchema),
+    update: oc
+      .route({ method: "PATCH", path: "/me" })
+      .input(
+        z.object({
+          name: z.string().trim().min(1).max(80).optional(),
+          emailNotifications: emailNotificationsSchema.optional(),
+        }),
+      )
+      .output(memberSchema),
+    // Sends a sample visitor alert to your own address, so you can see where email lands.
+    sendTestEmail: oc
+      .route({ method: "POST", path: "/me/test-email" })
+      .output(z.object({ to: z.string(), provider: z.string() })),
+  },
+  team: {
+    list: oc.route({ method: "GET", path: "/team" }).output(
+      z.object({
+        members: z.array(teamMemberSchema),
+        invitations: z.array(invitationSchema),
+        canManage: z.boolean(),
+      }),
+    ),
+    invite: oc
+      .route({ method: "POST", path: "/team/invitations" })
+      .input(
+        z.object({
+          email: z.email().trim().toLowerCase(),
+          role: memberRoleSchema.default("member"),
+        }),
+      )
+      .output(inviteResultSchema),
+    resendInvite: oc
+      .route({ method: "POST", path: "/team/invitations/{id}/resend" })
+      .input(z.object({ id: z.string() }))
+      .output(inviteResultSchema),
+    revokeInvite: oc
+      .route({ method: "DELETE", path: "/team/invitations/{id}" })
+      .input(z.object({ id: z.string() }))
+      .output(z.object({ ok: z.literal(true) })),
+    updateRole: oc
+      .route({ method: "PATCH", path: "/team/members/{memberId}" })
+      .input(z.object({ memberId: z.string(), role: memberRoleSchema }))
+      .output(z.object({ ok: z.literal(true) })),
+    removeMember: oc
+      .route({ method: "DELETE", path: "/team/members/{memberId}" })
+      .input(z.object({ memberId: z.string() }))
+      .output(z.object({ ok: z.literal(true) })),
+    leave: oc
+      .route({ method: "POST", path: "/team/leave" })
+      .output(z.object({ ok: z.literal(true) })),
+  },
+  invitations: {
+    // Public: what the invite link is for, before signing in.
+    preview: oc
+      .route({ method: "GET", path: "/invitations/preview" })
+      .input(z.object({ token: z.string().min(10).max(200) }))
+      .output(invitationPreviewSchema),
+    // Pending invitations for your verified email (shown on onboarding).
+    mine: oc.route({ method: "GET", path: "/invitations/mine" }).output(
+      z.array(
+        z.object({
+          id: z.string(),
+          workspaceName: z.string(),
+          invitedByName: z.string().nullable(),
+          role: memberRoleSchema,
+        }),
+      ),
+    ),
+    accept: oc
+      .route({ method: "POST", path: "/invitations/accept" })
+      .input(z.object({ token: z.string().optional(), id: z.string().optional() }))
+      .output(z.object({ workspaceId: z.string() })),
   },
   workspace: {
     get: oc.route({ method: "GET", path: "/workspace" }).output(workspaceSchema),
@@ -177,14 +262,12 @@ export const contract = {
           message: messageSchema,
         }),
       ),
-    requestHuman: oc
-      .route({ method: "POST", path: "/widget/handoff" })
-      .output(
-        z.object({
-          conversationId: z.string().nullable(),
-          state: conversationStateSchema.nullable(),
-        }),
-      ),
+    requestHuman: oc.route({ method: "POST", path: "/widget/handoff" }).output(
+      z.object({
+        conversationId: z.string().nullable(),
+        state: conversationStateSchema.nullable(),
+      }),
+    ),
     pageView: oc
       .route({ method: "POST", path: "/widget/page-view" })
       .input(z.object({ page: z.string().max(2000) }))

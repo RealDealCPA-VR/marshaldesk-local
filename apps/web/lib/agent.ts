@@ -137,6 +137,7 @@ export async function runAgentTurn(conversationId: string, visitorMessageId: str
     const recent = earlier.slice(-4)
     const cls = await chatJson<Classification>({
       model: models.classify,
+      effort: aiConfig().effort.classify,
       schemaName: "classification",
       schema: classificationSchema as unknown as Record<string, unknown>,
       maxTokens: 200,
@@ -284,10 +285,21 @@ export async function runAgentTurn(conversationId: string, visitorMessageId: str
       model: models.answer,
       messages,
       tools: [CANNOT_ANSWER_TOOL],
+      effort: aiConfig().effort.answer,
       signal: controller.signal,
     })) {
       if (ev.type === "tool_call") {
         if (ev.name === "cannot_answer") cannotAnswer = ev.arguments || "cannot_answer"
+        continue
+      }
+      // A safety refusal is handled like "cannot answer": a person takes over.
+      if (ev.type === "refusal") {
+        cannotAnswer = "refusal"
+        continue
+      }
+      // A fallback model took over mid-stream: its answer replaces the partial one.
+      if (ev.type === "reset") {
+        text = ""
         continue
       }
       if (ev.type !== "text") continue

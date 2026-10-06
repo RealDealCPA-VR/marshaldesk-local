@@ -18,7 +18,7 @@ Use these words in code, UI copy, docs and prompts. Do not invent synonyms.
 | Suggested question | Chip, quick reply |
 | Attachment | A knowledge-base file (attachments are not in V1) |
 
-"User" appears only where Better Auth requires it (the `user` table). In product language that person is a **member**, and in V1 always the **owner**.
+"User" appears only where Better Auth requires it (the `user` table). In product language that person is a **member** with a role: **owner** (can manage the team) or **member**. People join through an **invitation**. An **email alert** is the email a member gets about visitor activity.
 
 ## Conversation state
 

@@ -1,7 +1,15 @@
 "use client"
 
 import { useQuery } from "@tanstack/react-query"
-import { HomeIcon, InboxIcon, LogOutIcon, MonitorIcon, MoonIcon, SunIcon } from "lucide-react"
+import {
+  HomeIcon,
+  InboxIcon,
+  LogOutIcon,
+  MonitorIcon,
+  MoonIcon,
+  SettingsIcon,
+  SunIcon,
+} from "lucide-react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { Logo, ThreeDots } from "@/components/brand"
@@ -55,6 +63,12 @@ export function AppSidebar({ user, workspaceName }: { user: User; workspaceName:
       icon: InboxIcon,
       active: pathname.startsWith("/dashboard/inbox"),
       badge: needsYou,
+    },
+    {
+      href: "/dashboard/settings",
+      label: "Settings",
+      icon: SettingsIcon,
+      active: pathname.startsWith("/dashboard/settings"),
     },
   ]
 

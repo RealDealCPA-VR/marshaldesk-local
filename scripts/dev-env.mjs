@@ -14,7 +14,16 @@ const env = Object.fromEntries(
 )
 
 const db = `postgresql://${env.POSTGRES_USER ?? "marshaldesk"}:${env.POSTGRES_PASSWORD}@localhost:${env.POSTGRES_PORT ?? 5432}/${env.POSTGRES_DB ?? "marshaldesk"}`
+// Provider keys and email settings pass straight through when set.
+const passthrough = Object.fromEntries(
+  Object.entries(env).filter(
+    ([k, v]) =>
+      v !== "" &&
+      /^(AI_PROVIDER|AI_EFFORT_|ANTHROPIC_|OPENAI_|GEMINI_|EMAIL_|RESEND_|SMTP_FROM)/.test(k),
+  ),
+)
 const shared = {
+  ...passthrough,
   APP_ENV: "development",
   PUBLIC_URL: "http://localhost:3001",
   DATABASE_URL: db,

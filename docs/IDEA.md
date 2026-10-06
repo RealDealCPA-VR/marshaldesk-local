@@ -16,4 +16,6 @@
 
 **Local first.** Every piece runs in Docker on the owner's machine: database, storage, background jobs, realtime, email capture and embeddings. Chat models come from an OpenAI-compatible gateway the owner controls; by default, a PC on the tailnet. One port can be exposed so a real business website can embed the widget.
 
-**Not in V1.** Email channel, ticketing, help center, product tours, mobile apps, billing, pricing plans, team invites, roles, multiple workspaces per owner, rate limits and usage quotas, email notifications, business hours, compliance tooling, identified visitors, integrations, attachments, DOCX.
+**Not in V1.** Email channel, ticketing, help center, product tours, mobile apps, billing, pricing plans, multiple workspaces per person, rate limits and usage quotas, business hours, compliance tooling, identified visitors, integrations, attachments, DOCX.
+
+**Added since:** team invitations (owner and member roles), email alerts about visitors (Resend or SMTP), and a choice of AI provider per job (your gateway, Anthropic, OpenAI or Gemini).

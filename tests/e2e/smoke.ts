@@ -108,6 +108,32 @@ async function otpFor(email: string): Promise<string> {
   )
 }
 
+type MailSummary = { ID: string; Subject: string; To: { Address: string }[] }
+
+async function mailsTo(to: string, subject?: RegExp): Promise<MailSummary[]> {
+  const r = await fetch(
+    `${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:"${to}"`)}&limit=200`,
+  )
+  const data = (await r.json()) as { messages?: MailSummary[] }
+  return (data.messages ?? []).filter((m) => !subject || subject.test(m.Subject))
+}
+
+async function waitForMail(to: string, subject: RegExp, after = 0, timeoutMs = 30_000) {
+  return waitFor(
+    `email to ${to} matching ${subject}`,
+    async () => {
+      const list = await mailsTo(to, subject)
+      return list.length > after ? list[0]! : null
+    },
+    timeoutMs,
+  )
+}
+
+async function mailText(id: string) {
+  const r = await fetch(`${MAILPIT}/api/v1/message/${id}`)
+  return ((await r.json()) as { Text: string; HTML: string }).Text
+}
+
 // ---------------- Widget visitor ----------------
 
 class Visitor {
@@ -345,6 +371,18 @@ async function main() {
     assert(sent.state === "waiting", `state ${sent.state}`)
   })
 
+  await check("Email alert: the team is emailed when a visitor is waiting", async () => {
+    const mail = await waitForMail(email, /is waiting for you/)
+    const text = await mailText(mail.ID)
+    assert(text.includes("Hello, is anyone there?"), "email does not quote the visitor")
+    assert(/\/dashboard\/inbox\?c=\w+/.test(text), "email has no link to the conversation")
+    return mail.Subject
+  })
+  await check("Settings: a test email arrives", async () => {
+    const r = await owner.ok("POST", "/api/v1/me/test-email")
+    await waitForMail(email, /^Test: a visitor is waiting/)
+    return `${r.provider} to ${r.to}`
+  })
   await check("System status: the AI gateway and embeddings are reachable", async () => {
     const st = await owner.ok("GET", "/api/v1/system/status")
     assert(st.ai.ok, st.ai.detail)
@@ -637,6 +675,44 @@ async function main() {
     return q
   })
 
+  await check("Email alerts follow each person's preference", async () => {
+    const newConv = /^New conversation/
+    const waiting = /is waiting for you/
+    // Off: nothing.
+    await owner.ok("PATCH", "/api/v1/me", { emailNotifications: "off" })
+    let before = (await mailsTo(email, newConv)).length
+    let v = new Visitor(workspaceId)
+    await v.boot()
+    let sent = await v.send("Do you ship to Norway?")
+    await turnFor(sent.conversationId, sent.message.id)
+    await sleep(2500)
+    assert((await mailsTo(email, newConv)).length === before, "emailed while alerts are off")
+    // Handoffs only: no email for a new conversation, one for a handoff.
+    await owner.ok("PATCH", "/api/v1/me", { emailNotifications: "handoffs" })
+    before = (await mailsTo(email, newConv)).length
+    const waitingBefore = (await mailsTo(email, waiting)).length
+    v = new Visitor(workspaceId)
+    await v.boot()
+    sent = await v.send("How long do repairs take?")
+    await turnFor(sent.conversationId, sent.message.id)
+    sent = await v.send("Can I talk to a real person?")
+    await turnFor(sent.conversationId, sent.message.id)
+    await waitForMail(email, waiting, waitingBefore)
+    assert(
+      (await mailsTo(email, newConv)).length === before,
+      "new-conversation email sent on handoffs-only",
+    )
+    // Everything: a new conversation emails.
+    await owner.ok("PATCH", "/api/v1/me", { emailNotifications: "all" })
+    before = (await mailsTo(email, newConv)).length
+    v = new Visitor(workspaceId)
+    await v.boot()
+    sent = await v.send("What is the warranty on jackets?")
+    await waitForMail(email, newConv, before)
+    const me = await owner.ok("GET", "/api/v1/me")
+    assert(me.emailNotifications === "all", me.emailNotifications)
+  })
+
   // ---------- Handoff flow ----------
   await check(
     "Owner reply stops the agent; hand back lets it answer; close starts fresh",
@@ -762,6 +838,132 @@ async function main() {
       })
       assert(r.status === 401, `unsigned publish -> ${r.status}`)
     }
+  })
+  const mateEmail = `mate+${Date.now()}@example.com`
+  const mate = new Session()
+  let inviteToken = ""
+  await check("Team: an owner invites a teammate, who gets an email with the link", async () => {
+    const r = await owner.ok("POST", "/api/v1/team/invitations", {
+      email: mateEmail,
+      role: "member",
+    })
+    assert(r.emailed, `not emailed: ${r.emailError}`)
+    inviteToken = r.inviteUrl.split("/invite/")[1]
+    const mail = await waitForMail(mateEmail, /invited you to/)
+    assert(
+      (await mailText(mail.ID)).includes(r.inviteUrl),
+      "email does not contain the invite link",
+    )
+    const preview = await new Session().ok(
+      "GET",
+      `/api/v1/invitations/preview?token=${inviteToken}`,
+    )
+    assert(preview.status === "pending" && preview.email === mateEmail, JSON.stringify(preview))
+    const page = await fetch(`${BASE}/invite/${inviteToken}`)
+    assert(page.ok && (await page.text()).includes("Join "), "invite page does not render")
+    return mail.Subject
+  })
+  await check("Team: the teammate signs up with the invited email and joins", async () => {
+    await mate.ok("POST", "/api/auth/sign-up/email", {
+      name: "Mia Mate",
+      email: mateEmail,
+      password,
+    })
+    await mate.ok("POST", "/api/auth/email-otp/verify-email", {
+      email: mateEmail,
+      otp: await otpFor(mateEmail),
+    })
+    const mine = await mate.ok("GET", "/api/v1/invitations/mine")
+    assert(
+      mine.length === 1 && mine[0].workspaceName === "Northwind Outfitters",
+      JSON.stringify(mine),
+    )
+    const r = await mate.ok("POST", "/api/v1/invitations/accept", { token: inviteToken })
+    assert(r.workspaceId === workspaceId, "joined the wrong workspace")
+    const ws = await mate.ok("GET", "/api/v1/workspace")
+    assert(ws.id === workspaceId, "teammate does not see the workspace")
+    const convs = await mate.ok("GET", "/api/v1/conversations?state=all")
+    assert(convs.length > 0, "teammate does not share the inbox")
+    const sources = await mate.ok("GET", "/api/v1/sources")
+    assert(sources.length > 0, "teammate does not share the knowledge base")
+    const reused = await mate.req("POST", "/api/v1/invitations/accept", { token: inviteToken })
+    assert(reused.status === 409, `a used invitation was accepted again: ${reused.status}`)
+    const team = await owner.ok("GET", "/api/v1/team")
+    assert(
+      team.members.some((m: Json) => m.email === mateEmail && m.role === "member"),
+      "not listed",
+    )
+    return `${team.members.length} members`
+  })
+  await check("Team: teammates are emailed about visitors too", async () => {
+    const before = (await mailsTo(mateEmail, /^New conversation/)).length
+    const v = new Visitor(workspaceId)
+    await v.boot()
+    await v.send("Do you have a store in Hamburg?")
+    await waitForMail(mateEmail, /^New conversation/, before)
+  })
+  await check(
+    "Team: members cannot manage the team; owners promote, demote and remove",
+    async () => {
+      const denied = await mate.req("POST", "/api/v1/team/invitations", {
+        email: "x@example.com",
+        role: "member",
+      })
+      assert(denied.status === 403, `member could invite: ${denied.status}`)
+      const team = await owner.ok("GET", "/api/v1/team")
+      const mateId = team.members.find((m: Json) => m.email === mateEmail).id
+      const meId = team.members.find((m: Json) => m.isYou).id
+      await owner.ok("PATCH", `/api/v1/team/members/${mateId}`, { memberId: mateId, role: "owner" })
+      assert(
+        (await mate.req("GET", "/api/v1/team")).data.canManage === true,
+        "promotion did not apply",
+      )
+      await owner.ok("PATCH", `/api/v1/team/members/${mateId}`, {
+        memberId: mateId,
+        role: "member",
+      })
+      const lastOwner = await owner.req("PATCH", `/api/v1/team/members/${meId}`, {
+        memberId: meId,
+        role: "member",
+      })
+      assert(lastOwner.status === 409, `the last owner could be demoted: ${lastOwner.status}`)
+      await owner.ok("DELETE", `/api/v1/team/members/${mateId}`)
+      // Their membership is gone at once: no workspace data, whether or not the session survived.
+      for (const path of [
+        "/api/v1/workspace",
+        "/api/v1/conversations?state=all",
+        "/api/v1/sources",
+      ]) {
+        const after = await mate.req("GET", path)
+        assert(
+          after.status === 401 || after.status === 412,
+          `removed teammate still reads ${path}: ${after.status}`,
+        )
+      }
+    },
+  )
+  await check("Team: an invitation works only for its email, and can be withdrawn", async () => {
+    const target = `invitee+${Date.now()}@example.com`
+    const r = await owner.ok("POST", "/api/v1/team/invitations", { email: target, role: "member" })
+    const token = r.inviteUrl.split("/invite/")[1]
+    const stranger = new Session()
+    const strangerEmail = `stranger+${Date.now()}@example.com`
+    await stranger.ok("POST", "/api/auth/sign-up/email", {
+      name: "Sam",
+      email: strangerEmail,
+      password,
+    })
+    await stranger.ok("POST", "/api/auth/email-otp/verify-email", {
+      email: strangerEmail,
+      otp: await otpFor(strangerEmail),
+    })
+    const wrong = await stranger.req("POST", "/api/v1/invitations/accept", { token })
+    assert(wrong.status === 409, `wrong email accepted: ${wrong.status}`)
+    const list = await owner.ok("GET", "/api/v1/team")
+    const inv = list.invitations.find((i: Json) => i.email === target)
+    await owner.ok("DELETE", `/api/v1/team/invitations/${inv.id}`)
+    const preview = await new Session().ok("GET", `/api/v1/invitations/preview?token=${token}`)
+    assert(preview.status === "revoked", preview.status)
   })
   await check("Tenant isolation: a second owner cannot read this workspace", async () => {
     const other = new Session()

@@ -18,11 +18,14 @@ Small businesses either answer every chat themselves or install a chatbot that a
 - G3. The owner can see why the agent answered (or did not).
 - G4. All data stays on the owner's machine. Only model calls leave the stack, and they go to a gateway the owner chooses.
 
-**Non-goals (V1):** email channel, ticketing, help center, product tours, mobile apps, billing, pricing plans, team invites, roles, multiple workspaces per owner, rate limits and quotas, email notifications, business hours, compliance tooling, identified visitors, integrations, attachments, DOCX.
+**Non-goals (V1):** email channel (answering visitors by email), ticketing, help center, product tours, mobile apps, billing, pricing plans, multiple workspaces per person, fine-grained permissions beyond owner/member, rate limits and quotas, business hours, compliance tooling, identified visitors, integrations, attachments, DOCX.
+
+**Added after V1, on purpose:** team invitations with owner and member roles (T-1 to T-6), email alerts about visitors through Resend or SMTP (E-1 to E-5), and per-job AI providers including the Anthropic, OpenAI and Gemini APIs (P-1 to P-4).
 
 ## 4. Users
 
-- **Owner.** Signs up, names the business (one workspace), uploads sources, configures the widget, answers handed-off conversations.
+- **Owner.** Signs up, names the business (one workspace), uploads sources, configures the widget, answers handed-off conversations, manages the team.
+- **Member.** Invited by an owner. Shares the inbox, knowledge base and widget settings; cannot manage the team.
 - **Visitor.** Anonymous. No sign-up. Identified only by a signed visitor token stored in the widget.
 
 ## 5. Success criteria
@@ -120,6 +123,27 @@ Small businesses either answer every chat themselves or install a chatbot that a
 - AI-8 Sources and visitor text are untrusted; history is structural, so a visitor cannot forge a team line. ✓T
 - AI-9 Every turn writes an `agent_turn` row. ✓T
 - AI-10 A turn is abandoned if the conversation leaves `ai` or a newer visitor message arrives. ✓T
+
+**Team (T)**
+- T-1 Owners invite by email with a role (owner or member). The link is valid 7 days; only a SHA-256 hash of its token is stored. ✓T
+- T-2 The invitation page works signed out (create an account or sign in with the invited email, prefilled), signed in with the wrong account (explains, offers to switch), and signed in correctly (one-click join). ✓T
+- T-3 An invitation is accepted only by a verified account with the invited email, once; a person belongs to one workspace. ✓T
+- T-4 Onboarding offers pending invitations for the signed-in email before creating a workspace.
+- T-5 Owners resend, renew, withdraw, promote, demote and remove; a workspace keeps at least one owner; removal ends access at once. ✓T
+- T-6 Members see the team but not the management controls; anyone can leave. ✓T
+
+**Email alerts (E)**
+- E-1 Each member chooses: everything (new conversations, handoffs, replies while a person handles it), only handoffs, or off. ✓T
+- E-2 Handoff emails always send; follow-up emails are throttled per conversation (EMAIL_THROTTLE_MINUTES). Dashboard test chats never email. ✓T
+- E-3 The email quotes the visitor, shows location, page and language, and links to the conversation. ✓T
+- E-4 Delivery through Resend when RESEND_API_KEY is set (with idempotency keys), otherwise SMTP; Mailpit locally. ✓T
+- E-5 "Send me a test email" in Settings; Settings shows which transport is in use. ✓T
+
+**AI providers (P)**
+- P-1 Each job (classify, answer, suggest, embeddings) picks its provider with a "provider:model" setting: OpenAI-compatible gateway (default), Anthropic, OpenAI, Gemini. ✓T
+- P-2 Anthropic runs through the official SDK: structured outputs for classification, streamed answers with the cannot_answer tool, prompt caching on the system prompt, refusals hand off, optional server-side refusal fallback. ✓T
+- P-3 Effort per job for providers that support it. ✓T
+- P-4 System status checks every provider in use, including that the configured model names exist. ✓T
 
 **Jobs (J)**
 - J-1 Storage trigger → ingest. ✓T

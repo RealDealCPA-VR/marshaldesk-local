@@ -8,9 +8,11 @@ export const dynamic = "force-dynamic"
 export default async function SignInPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string }>
+  searchParams: Promise<{ next?: string; email?: string }>
 }) {
-  const { next } = await searchParams
+  const { next, email } = await searchParams
   const safeNext = next?.startsWith("/") && !next.startsWith("//") ? next : "/dashboard"
-  return <SignInForm googleEnabled={googleAuthEnabled()} next={safeNext} />
+  return (
+    <SignInForm googleEnabled={googleAuthEnabled()} next={safeNext} initialEmail={email ?? ""} />
+  )
 }

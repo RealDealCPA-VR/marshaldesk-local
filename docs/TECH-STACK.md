@@ -18,7 +18,7 @@ Linked from the [PRD](PRD.md). A new agent should be able to implement a feature
 | Background work | `jobs` Node service, triggered by MinIO bucket notifications and a 15-minute timer | | The local equivalent of the Neon Function `jobs` |
 | Storage | MinIO (S3 API), presigned PUTs, `uploads` private and `profile-images` public-read | | A 50 MB file must not pass through the app server |
 | Edge | Caddy: one origin for app, websockets and storage | 2 | Presigned URLs, cookies and websockets all share the public origin |
-| Email | Nodemailer → Mailpit (development) or any SMTP server | | |
+| Email | Resend HTTP API when `RESEND_API_KEY` is set; otherwise Nodemailer → SMTP (Mailpit locally). `packages/shared/src/mail.ts` | | One function for both; Resend calls carry idempotency keys |
 | UI | Tailwind 4, shadcn `base-nova` (Base UI), lucide icons, Geist Sans / Mono / Pixel from the `geist` package | | Fonts are bundled, so there is no font CDN |
 | Forms | React Hook Form + Zod 4 (the same schemas as the API) | | |
 | Markdown in chat | Streamdown | 2.7 | Renders partial streams |
@@ -31,7 +31,12 @@ Linked from the [PRD](PRD.md). A new agent should be able to implement a feature
 
 ## Product models
 
-All chat calls go through `packages/shared/src/ai.ts`, a small OpenAI-compatible client (`/chat/completions` with JSON schema output, streaming and tools; `/embeddings`). We use our own client instead of the Vercel AI SDK because the gateway is plain OpenAI-compatible and the client is about 200 lines we can read.
+All model calls go through `packages/shared/src/ai.ts`, which routes each call by its model setting (`provider:model`, see `ai/providers.ts`):
+
+- **OpenAI-compatible** (default; also OpenAI and Gemini, which expose OpenAI-compatible APIs): a small fetch client for `/chat/completions` (JSON schema output, streaming, tools) and `/embeddings`. OpenAI requests use `max_completion_tokens` and `reasoning_effort` for reasoning models.
+- **Anthropic**: the official `@anthropic-ai/sdk` on the beta Messages API (`ai/anthropic.ts`): `output_config.format` for JSON, streaming with a `cannot_answer` tool (`eager_input_streaming`), `effort`, cached system prompt, `stop_reason: "refusal"` handled as a handoff, and `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`) on models that support it.
+
+We use our own small client for the OpenAI-compatible path instead of the Vercel AI SDK because those gateways are plain OpenAI-compatible and the client is short enough to read; the Anthropic path uses Anthropic's SDK.
 
 | Job | Default model | Notes |
 |---|---|---|

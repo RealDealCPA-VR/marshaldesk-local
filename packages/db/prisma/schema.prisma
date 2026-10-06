@@ -83,23 +83,24 @@ enum WidgetPosition {
 }
 
 model Workspace {
-  id                 String         @id @default(cuid())
-  name               String
-  agentName          String         @default("Agent")
-  greeting           String         @default("Hi there. Ask us anything.")
-  color              String         @default("#18181b")
-  position           WidgetPosition @default(right)
-  agentAvatarKey     String?
-  agentEnabled       Boolean        @default(true)
-  allowedDomains     String[]       @default([])
-  suggestedQuestions String[]       @default([])
-  snippetInstalledAt DateTime?
+  id                   String         @id @default(cuid())
+  name                 String
+  agentName            String         @default("Agent")
+  greeting             String         @default("Hi there. Ask us anything.")
+  color                String         @default("#18181b")
+  position             WidgetPosition @default(right)
+  agentAvatarKey       String?
+  agentEnabled         Boolean        @default(true)
+  allowedDomains       String[]       @default([])
+  suggestedQuestions   String[]       @default([])
+  snippetInstalledAt   DateTime?
   /// The owner hid the getting-started checklist.
   checklistDismissedAt DateTime?
-  createdAt          DateTime       @default(now())
-  updatedAt          DateTime       @updatedAt
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
 
   members       Member[]
+  invitations   Invitation[]
   visitors      Visitor[]
   conversations Conversation[]
   messages      Message[]
@@ -110,24 +111,56 @@ model Workspace {
   @@map("workspace")
 }
 
+/// owner: everything, including the team. member: inbox, knowledge base and widget settings.
 enum MemberRole {
   owner
+  member
+}
+
+/// When a member gets an email about visitors.
+enum EmailNotifications {
+  all // new conversations, handoffs, and visitor replies in conversations you are handling
+  handoffs // only when a conversation is waiting for a person
+  off
 }
 
 model Member {
-  id          String     @id @default(cuid())
-  workspaceId String
-  userId      String     @unique // V1: one workspace per owner
-  role        MemberRole @default(owner)
-  name        String
-  avatarKey   String?
-  createdAt   DateTime   @default(now())
-  workspace   Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  messages    Message[]
+  id                 String             @id @default(cuid())
+  workspaceId        String
+  userId             String             @unique // one workspace per person
+  role               MemberRole         @default(owner)
+  name               String
+  avatarKey          String?
+  emailNotifications EmailNotifications @default(all)
+  createdAt          DateTime           @default(now())
+  workspace          Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages           Message[]
+  invitationsSent    Invitation[]
 
   @@index([workspaceId])
   @@map("member")
+}
+
+/// An invitation to join a workspace. Only a hash of the token is stored.
+model Invitation {
+  id          String     @id @default(cuid())
+  workspaceId String
+  email       String
+  role        MemberRole @default(member)
+  tokenHash   String     @unique
+  invitedById String?
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime   @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  invitedBy Member?   @relation(fields: [invitedById], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId])
+  @@index([email])
+  @@map("invitation")
 }
 
 // ---------- Visitors and conversations ----------
@@ -171,6 +204,8 @@ model Conversation {
   lastMessageAt DateTime          @default(now())
   unreadCount   Int               @default(0)
   closedAt      DateTime?
+  /// Last new-message email for this conversation, so a chatty visitor does not flood inboxes.
+  lastEmailedAt DateTime?
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
 

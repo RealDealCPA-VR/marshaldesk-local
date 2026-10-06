@@ -69,9 +69,15 @@ const serviceStatusSchema = z.object({
 export const systemStatusSchema = z.object({
   ai: serviceStatusSchema,
   embeddings: serviceStatusSchema,
+  email: serviceStatusSchema,
   checkedAt: z.date(),
 })
 export type SystemStatus = z.infer<typeof systemStatusSchema>
+
+export const memberRoleSchema = z.enum(["owner", "member"])
+export type MemberRole = z.infer<typeof memberRoleSchema>
+export const emailNotificationsSchema = z.enum(["all", "handoffs", "off"])
+export type EmailNotifications = z.infer<typeof emailNotificationsSchema>
 
 export const memberSchema = z.object({
   id: z.string(),
@@ -79,8 +85,41 @@ export const memberSchema = z.object({
   email: z.string(),
   imageUrl: z.string().nullable(),
   workspaceId: z.string().nullable(),
+  role: memberRoleSchema.nullable(),
+  emailNotifications: emailNotificationsSchema.nullable(),
 })
 export type Member = z.infer<typeof memberSchema>
+
+export const teamMemberSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  email: z.string(),
+  role: memberRoleSchema,
+  imageUrl: z.string().nullable(),
+  isYou: z.boolean(),
+  createdAt: z.date(),
+})
+export type TeamMember = z.infer<typeof teamMemberSchema>
+
+export const invitationSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  role: memberRoleSchema,
+  invitedByName: z.string().nullable(),
+  expiresAt: z.date(),
+  expired: z.boolean(),
+  createdAt: z.date(),
+})
+export type Invitation = z.infer<typeof invitationSchema>
+
+export const invitationPreviewSchema = z.object({
+  workspaceName: z.string(),
+  invitedByName: z.string().nullable(),
+  email: z.string(),
+  role: memberRoleSchema,
+  status: z.enum(["pending", "accepted", "revoked", "expired"]),
+})
+export type InvitationPreview = z.infer<typeof invitationPreviewSchema>
 
 export const messageSchema = z.object({
   id: z.string(),

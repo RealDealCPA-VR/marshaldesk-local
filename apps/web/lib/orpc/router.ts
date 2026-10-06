@@ -8,6 +8,7 @@ import {
   KNOWLEDGE_MAX_BYTES,
 } from "@marshaldesk/shared"
 import { contract } from "@marshaldesk/shared/contract"
+import { emailProvider } from "@marshaldesk/shared/mail"
 import { publish } from "@marshaldesk/shared/publish"
 import { roomName } from "@marshaldesk/shared/realtime"
 import { BUCKETS, deleteObject, headObject, presignPut } from "@marshaldesk/shared/storage"
@@ -28,7 +29,18 @@ import {
   startWaitingConversation,
 } from "../conversations"
 import { hostOf, isHostAllowed, isLocalHost } from "../domains"
-import { realtimePublicUrl } from "../env"
+import { publicUrl, realtimePublicUrl } from "../env"
+import { escapeHtml, layout, sendMail } from "../mail"
+import {
+  acceptInvitation,
+  hashToken,
+  INVITE_TTL_MS,
+  invitationStatus,
+  inviteUrl,
+  newToken,
+  sendInviteEmail,
+  toInvitation,
+} from "../team"
 import { systemStatus } from "../system-status"
 import { callJobs } from "../jobs"
 import {
@@ -114,15 +126,302 @@ function safeFilename(name: string) {
 
 // ---------- Member procedures ----------
 
+async function meView(user: { id: string; name: string; email: string; image?: string | null }) {
+  const member = await db.member.findUnique({ where: { userId: user.id } })
+  return {
+    id: user.id,
+    name: member?.name ?? user.name,
+    email: user.email,
+    imageUrl: avatarUrl(member?.avatarKey) ?? user.image ?? null,
+    workspaceId: member?.workspaceId ?? null,
+    role: member?.role ?? null,
+    emailNotifications: member?.emailNotifications ?? null,
+  }
+}
+
 const me = {
-  get: userOs.me.get.handler(async ({ context }) => {
-    const member = await db.member.findUnique({ where: { userId: context.user.id } })
+  get: userOs.me.get.handler(({ context }) => meView(context.user)),
+
+  update: memberOs.me.update.handler(async ({ context, input }) => {
+    await db.member.update({
+      where: { id: context.member.id },
+      data: {
+        ...(input.name ? { name: input.name } : {}),
+        ...(input.emailNotifications ? { emailNotifications: input.emailNotifications } : {}),
+      },
+    })
+    return meView(context.user)
+  }),
+
+  sendTestEmail: memberOs.me.sendTestEmail.handler(async ({ context }) => {
+    const provider = emailProvider()
+    try {
+      await sendMail({
+        to: context.user.email,
+        subject: "Test: a visitor is waiting for you",
+        text: `This is a test of MarshalDesk email alerts for ${context.workspace.name}. When a visitor writes, an email like this links straight to the conversation.\n\n${publicUrl()}/dashboard/inbox`,
+        html: layout({
+          title: "Test: a visitor is waiting for you",
+          body: `<p>This is a test of MarshalDesk email alerts for <strong>${escapeHtml(context.workspace.name)}</strong>. When a visitor writes, an email like this links straight to the conversation.</p>`,
+          action: { label: "Open the inbox", url: `${publicUrl()}/dashboard/inbox` },
+        }),
+      })
+    } catch (err) {
+      throw new ORPCError("BAD_GATEWAY", {
+        message: `Email could not be sent: ${(err as Error).message}`,
+      })
+    }
+    return { to: context.user.email, provider: provider.kind === "resend" ? "Resend" : "SMTP" }
+  }),
+}
+
+// ---------- Team ----------
+
+const withOwner = os.middleware(async ({ context, next }) => {
+  const session = await auth.api.getSession({ headers: context.headers })
+  if (!session) throw new ORPCError("UNAUTHORIZED")
+  const member = await db.member.findUnique({
+    where: { userId: session.user.id },
+    include: { workspace: true },
+  })
+  if (!member) throw new ORPCError("PRECONDITION_FAILED", { message: "Create a workspace first." })
+  if (member.role !== "owner") {
+    throw new ORPCError("FORBIDDEN", { message: "Only owners can manage the team." })
+  }
+  return next({ context: { user: session.user, member, workspace: member.workspace } })
+})
+const ownerOs = os.use(withOwner)
+
+async function ownerCount(workspaceId: string) {
+  return db.member.count({ where: { workspaceId, role: "owner" } })
+}
+
+async function issueInvite(args: {
+  workspace: { id: string; name: string }
+  inviter: { id: string; name: string }
+  email: string
+  role: "owner" | "member"
+  existingId?: string
+}) {
+  const { token, tokenHash } = newToken()
+  const expiresAt = new Date(Date.now() + INVITE_TTL_MS)
+  const invitation = args.existingId
+    ? await db.invitation.update({
+        where: { id: args.existingId },
+        data: {
+          tokenHash,
+          expiresAt,
+          role: args.role,
+          invitedById: args.inviter.id,
+          revokedAt: null,
+        },
+        include: { invitedBy: { select: { name: true } } },
+      })
+    : await db.invitation.create({
+        data: {
+          workspaceId: args.workspace.id,
+          email: args.email,
+          role: args.role,
+          tokenHash,
+          expiresAt,
+          invitedById: args.inviter.id,
+        },
+        include: { invitedBy: { select: { name: true } } },
+      })
+  const url = inviteUrl(token)
+  const emailError = await sendInviteEmail({
+    to: args.email,
+    workspaceName: args.workspace.name,
+    inviterName: args.inviter.name,
+    role: args.role,
+    url,
+  })
+  return {
+    invitation: toInvitation(invitation),
+    inviteUrl: url,
+    emailed: emailError === null,
+    emailError,
+  }
+}
+
+const team = {
+  list: memberOs.team.list.handler(async ({ context }) => {
+    const [members, invites] = await Promise.all([
+      db.member.findMany({
+        where: { workspaceId: context.workspace.id },
+        include: { user: { select: { email: true, image: true } } },
+        orderBy: [{ role: "asc" }, { createdAt: "asc" }],
+      }),
+      db.invitation.findMany({
+        where: { workspaceId: context.workspace.id, acceptedAt: null, revokedAt: null },
+        include: { invitedBy: { select: { name: true } } },
+        orderBy: { createdAt: "desc" },
+      }),
+    ])
     return {
-      id: context.user.id,
-      name: member?.name ?? context.user.name,
-      email: context.user.email,
-      imageUrl: avatarUrl(member?.avatarKey) ?? context.user.image ?? null,
-      workspaceId: member?.workspaceId ?? null,
+      members: members.map((m) => ({
+        id: m.id,
+        name: m.name,
+        email: m.user.email,
+        role: m.role,
+        imageUrl: avatarUrl(m.avatarKey) ?? m.user.image ?? null,
+        isYou: m.id === context.member.id,
+        createdAt: m.createdAt,
+      })),
+      invitations: invites.map(toInvitation),
+      canManage: context.member.role === "owner",
+    }
+  }),
+
+  invite: ownerOs.team.invite.handler(async ({ context, input }) => {
+    const email = input.email.toLowerCase()
+    const user = await db.user.findUnique({ where: { email }, include: { member: true } })
+    if (user?.member?.workspaceId === context.workspace.id) {
+      throw new ORPCError("CONFLICT", { message: `${email} is already on your team.` })
+    }
+    if (user?.member) {
+      throw new ORPCError("CONFLICT", {
+        message: `${email} already belongs to another MarshalDesk workspace. A person can be in one workspace at a time.`,
+      })
+    }
+    const pending = await db.invitation.findFirst({
+      where: { workspaceId: context.workspace.id, email, acceptedAt: null },
+    })
+    return issueInvite({
+      workspace: context.workspace,
+      inviter: context.member,
+      email,
+      role: input.role,
+      existingId: pending?.id,
+    })
+  }),
+
+  resendInvite: ownerOs.team.resendInvite.handler(async ({ context, input }) => {
+    const inv = await db.invitation.findFirst({
+      where: { id: input.id, workspaceId: context.workspace.id, acceptedAt: null },
+    })
+    if (!inv) throw new ORPCError("NOT_FOUND")
+    return issueInvite({
+      workspace: context.workspace,
+      inviter: context.member,
+      email: inv.email,
+      role: inv.role,
+      existingId: inv.id,
+    })
+  }),
+
+  revokeInvite: ownerOs.team.revokeInvite.handler(async ({ context, input }) => {
+    const updated = await db.invitation.updateMany({
+      where: { id: input.id, workspaceId: context.workspace.id, acceptedAt: null },
+      data: { revokedAt: new Date() },
+    })
+    if (!updated.count) throw new ORPCError("NOT_FOUND")
+    return { ok: true as const }
+  }),
+
+  updateRole: ownerOs.team.updateRole.handler(async ({ context, input }) => {
+    const target = await db.member.findFirst({
+      where: { id: input.memberId, workspaceId: context.workspace.id },
+    })
+    if (!target) throw new ORPCError("NOT_FOUND")
+    if (
+      target.role === "owner" &&
+      input.role !== "owner" &&
+      (await ownerCount(context.workspace.id)) <= 1
+    ) {
+      throw new ORPCError("CONFLICT", { message: "A workspace needs at least one owner." })
+    }
+    await db.member.update({ where: { id: target.id }, data: { role: input.role } })
+    return { ok: true as const }
+  }),
+
+  removeMember: ownerOs.team.removeMember.handler(async ({ context, input }) => {
+    const target = await db.member.findFirst({
+      where: { id: input.memberId, workspaceId: context.workspace.id },
+    })
+    if (!target) throw new ORPCError("NOT_FOUND")
+    if (target.id === context.member.id) {
+      throw new ORPCError("BAD_REQUEST", { message: "To leave the workspace yourself, use Leave." })
+    }
+    await db.member.delete({ where: { id: target.id } })
+    // End their sessions, so they lose access right away.
+    await db.session.deleteMany({ where: { userId: target.userId } })
+    return { ok: true as const }
+  }),
+
+  leave: memberOs.team.leave.handler(async ({ context }) => {
+    if (context.member.role === "owner" && (await ownerCount(context.workspace.id)) <= 1) {
+      throw new ORPCError("CONFLICT", {
+        message: "You are the only owner. Make someone else an owner before you leave.",
+      })
+    }
+    await db.member.delete({ where: { id: context.member.id } })
+    return { ok: true as const }
+  }),
+}
+
+const INVITE_ERRORS: Record<string, string> = {
+  INVITE_ACCEPTED: "This invitation has already been used.",
+  INVITE_REVOKED: "This invitation was withdrawn. Ask for a new one.",
+  INVITE_EXPIRED: "This invitation has expired. Ask for a new one.",
+  INVITE_WRONG_EMAIL:
+    "This invitation is for a different email address. Sign in with the invited address.",
+  INVITE_UNVERIFIED: "Verify your email address first.",
+  INVITE_OTHER_WORKSPACE:
+    "You already belong to another MarshalDesk workspace. A person can be in one workspace at a time.",
+}
+
+const invitations = {
+  preview: os.invitations.preview.handler(async ({ input }) => {
+    const inv = await db.invitation.findUnique({
+      where: { tokenHash: hashToken(input.token) },
+      include: { workspace: { select: { name: true } }, invitedBy: { select: { name: true } } },
+    })
+    if (!inv) throw new ORPCError("NOT_FOUND", { message: "This invitation link is not valid." })
+    return {
+      workspaceName: inv.workspace.name,
+      invitedByName: inv.invitedBy?.name ?? null,
+      email: inv.email,
+      role: inv.role,
+      status: invitationStatus(inv),
+    }
+  }),
+
+  mine: userOs.invitations.mine.handler(async ({ context }) => {
+    if (!context.user.emailVerified) return []
+    const rows = await db.invitation.findMany({
+      where: {
+        email: context.user.email.toLowerCase(),
+        acceptedAt: null,
+        revokedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      include: { workspace: { select: { name: true } }, invitedBy: { select: { name: true } } },
+      orderBy: { createdAt: "desc" },
+    })
+    return rows.map((r) => ({
+      id: r.id,
+      workspaceName: r.workspace.name,
+      invitedByName: r.invitedBy?.name ?? null,
+      role: r.role,
+    }))
+  }),
+
+  accept: userOs.invitations.accept.handler(async ({ context, input }) => {
+    const inv = input.token
+      ? await db.invitation.findUnique({ where: { tokenHash: hashToken(input.token) } })
+      : input.id
+        ? await db.invitation.findUnique({ where: { id: input.id } })
+        : null
+    if (!inv) throw new ORPCError("NOT_FOUND", { message: "This invitation link is not valid." })
+    try {
+      const workspaceId = await acceptInvitation({ invitation: inv, user: context.user })
+      await publish("workspace", workspaceId, { type: "workspace.updated" })
+      return { workspaceId }
+    } catch (err) {
+      const message = INVITE_ERRORS[(err as Error).message]
+      if (message) throw new ORPCError("CONFLICT", { message })
+      throw err
     }
   }),
 }
@@ -546,5 +845,15 @@ const widget = {
   }),
 }
 
-export const router = os.router({ me, workspace, sources, conversations, system, realtime, widget })
+export const router = os.router({
+  me,
+  team,
+  invitations,
+  workspace,
+  sources,
+  conversations,
+  system,
+  realtime,
+  widget,
+})
 export type AppRouter = typeof router

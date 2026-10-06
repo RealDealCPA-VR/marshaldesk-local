@@ -13,23 +13,29 @@
     "./config": "./src/config.ts",
     "./storage": "./src/storage.ts",
     "./publish": "./src/publish.ts",
-    "./prompts": "./src/prompts.ts"
+    "./prompts": "./src/prompts.ts",
+    "./mail": "./src/mail.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
-    "test:chunker": "tsx src/chunker.test.ts"
+    "test:chunker": "tsx src/chunker.test.ts",
+    "test:providers": "tsx src/ai.providers.test.ts",
+    "test:mail": "tsx src/mail.test.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.131.0",
+    "@aws-sdk/client-s3": "^3.1146.0",
+    "@aws-sdk/s3-request-presigner": "^3.1146.0",
     "@orpc/contract": "1.15.4",
     "jose": "^6.2.12",
-    "zod": "^4.6.5",
-    "@aws-sdk/client-s3": "^3.1146.0",
-    "@aws-sdk/s3-request-presigner": "^3.1146.0"
+    "nodemailer": "^10.0.14",
+    "zod": "^4.6.5"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "typescript": "^5.9.3",
-    "tsx": "^4.20.0"
+    "@types/nodemailer": "^7.0.12",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.3"
   }
 }

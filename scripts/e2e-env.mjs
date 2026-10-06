@@ -24,5 +24,10 @@ const out = {
   STORAGE_ACCESS_KEY: env.STORAGE_ACCESS_KEY || "marshaldesk",
   STORAGE_SECRET_KEY: env.STORAGE_SECRET_KEY,
 }
-writeFileSync("tests/e2e/.env", Object.entries(out).map(([k, v]) => `${k}=${v}`).join("\n") + "\n")
+writeFileSync(
+  "tests/e2e/.env",
+  Object.entries(out)
+    .map(([k, v]) => `${k}=${v}`)
+    .join("\n") + "\n",
+)
 console.log(`Wrote tests/e2e/.env for ${out.BASE_URL}`)

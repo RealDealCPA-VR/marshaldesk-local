@@ -1,6 +1,7 @@
 import "server-only"
 import { db, type Conversation, type ConversationState, type MessageKind } from "@marshaldesk/db"
 import { publish } from "@marshaldesk/shared/publish"
+import { notifyVisitorActivity, type AlertKind } from "./notify"
 import { toMessage, toWire } from "./serialize"
 
 // Conversation state is one field: ai, waiting, human, closed.
@@ -90,6 +91,7 @@ export async function addVisitorMessage(args: {
   })
 
   // The agent went quiet mid-conversation (switched off, or every source deleted): wait for a person.
+  const previousState = conversation.state
   const nextState: ConversationState =
     conversation.state === "ai" && !agentActive ? "waiting" : conversation.state
   conversation = await db.conversation.update({
@@ -109,6 +111,23 @@ export async function addVisitorMessage(args: {
     })
   await emitMessage(args.workspace.id, message)
   await emitConversation(conversation)
+
+  // Email the team. Runs in the background; the visitor's message is already saved and delivered.
+  const alert: AlertKind | null =
+    created && conversation.state === "ai"
+      ? "new_conversation"
+      : conversation.state === "waiting" && (created || previousState === "ai")
+        ? "handoff"
+        : !created && (conversation.state === "waiting" || conversation.state === "human")
+          ? "visitor_reply"
+          : null
+  if (alert) {
+    void notifyVisitorActivity({
+      conversationId: conversation.id,
+      kind: alert,
+      messageBody: message.body,
+    })
+  }
   return { conversation, message }
 }
 
@@ -136,6 +155,7 @@ export async function handoff(conversationId: string, reason: string) {
   if (updated.count > 0) {
     await addSystemMessage(conversation, "handoff")
     await emitConversation(conversation)
+    void notifyVisitorActivity({ conversationId, kind: "handoff" })
   }
   return conversation
 }
@@ -205,6 +225,11 @@ export async function closeConversation(conversationId: string, workspaceId: str
 export async function startWaitingConversation(workspaceId: string, visitorId: string) {
   const conversation = await db.conversation.create({
     data: { workspaceId, visitorId, state: "waiting", handoffReason: "visitor_requested" },
+  })
+  void notifyVisitorActivity({
+    conversationId: conversation.id,
+    kind: "handoff",
+    messageBody: "(Asked to talk to a person before writing a message.)",
   })
   await publish("workspace", workspaceId, {
     type: "conversation.created",

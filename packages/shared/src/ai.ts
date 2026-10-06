@@ -1,25 +1,20 @@
-// A small client for OpenAI-compatible endpoints (LiteLLM, vLLM, Ollama, OpenAI).
-// Every model call in MarshalDesk goes through here, so swapping a gateway is one env var.
-import { aiConfig } from "./config"
+// Every model call in MarshalDesk goes through here. A model setting picks its provider
+// (see ai/providers.ts): an OpenAI-compatible gateway (LiteLLM, vLLM, Ollama, LM Studio),
+// OpenAI, Google Gemini, or Anthropic. Callers never see the difference.
+import { anthropicJson, anthropicModels, anthropicStream, anthropicText } from "./ai/anthropic"
+import {
+  openAiCompatibleEndpoint,
+  providerLabel,
+  resolveModel,
+  type ProviderId,
+} from "./ai/providers"
+import { AIError, type ChatMessage, type StreamEvent, type ToolDef } from "./ai/types"
+import { aiConfig, type Effort } from "./config"
 
-export type ChatMessage =
-  | { role: "system" | "user" | "assistant"; content: string }
-  | { role: "assistant"; content: string | null; tool_calls?: unknown[] }
+export { AIError, type ChatMessage, type StreamEvent, type ToolDef }
+export { resolveModel, providerLabel, type ProviderId }
 
-export type ToolDef = {
-  type: "function"
-  function: { name: string; description: string; parameters: Record<string, unknown> }
-}
-
-export class AIError extends Error {
-  constructor(
-    message: string,
-    readonly status?: number,
-  ) {
-    super(message)
-    this.name = "AIError"
-  }
-}
+// ---------- OpenAI-compatible transport ----------
 
 function headers(apiKey: string) {
   const h: Record<string, string> = { "content-type": "application/json" }
@@ -48,6 +43,36 @@ async function post(
   return res
 }
 
+/**
+ * Request fields that differ between OpenAI-compatible providers.
+ * OpenAI's current models take max_completion_tokens, reject custom temperature on
+ * reasoning models, and accept reasoning_effort.
+ */
+function tuning(
+  provider: Exclude<ProviderId, "anthropic">,
+  model: string,
+  opts: { maxTokens: number; temperature: number; effort?: Effort },
+) {
+  if (provider === "openai") {
+    const reasoning = /^(gpt-5|o\d)/.test(model)
+    return {
+      max_completion_tokens: opts.maxTokens * (reasoning ? 4 : 1),
+      ...(reasoning
+        ? { reasoning_effort: opts.effort ?? "low" }
+        : { temperature: opts.temperature }),
+    }
+  }
+  return { max_tokens: opts.maxTokens, temperature: opts.temperature }
+}
+
+function endpointFor(provider: Exclude<ProviderId, "anthropic">) {
+  const ep = openAiCompatibleEndpoint(provider)
+  if (provider !== "openai-compatible" && !ep.apiKey) {
+    throw new AIError(`${providerLabel(provider)} is selected but ${ep.keyName} is not set`)
+  }
+  return ep
+}
+
 /** Pull the first JSON object out of a model reply, tolerating code fences. */
 export function extractJson(text: string): unknown {
   const trimmed = text
@@ -64,6 +89,8 @@ export function extractJson(text: string): unknown {
   }
 }
 
+// ---------- Public operations ----------
+
 export async function chatJson<T>(args: {
   model: string
   messages: ChatMessage[]
@@ -71,17 +98,25 @@ export async function chatJson<T>(args: {
   schema: Record<string, unknown>
   temperature?: number
   maxTokens?: number
+  effort?: Effort
   signal?: AbortSignal
 }): Promise<T> {
-  const cfg = aiConfig()
+  const { provider, model } = resolveModel(args.model)
+  if (provider === "anthropic") {
+    return (await anthropicJson({ ...args, model })) as T
+  }
+  const ep = endpointFor(provider)
   const res = await post(
-    `${cfg.baseUrl}/chat/completions`,
-    cfg.apiKey,
+    `${ep.baseUrl}/chat/completions`,
+    ep.apiKey,
     {
-      model: args.model,
+      model,
       messages: args.messages,
-      temperature: args.temperature ?? 0,
-      max_tokens: args.maxTokens ?? 400,
+      ...tuning(provider, model, {
+        maxTokens: args.maxTokens ?? 400,
+        temperature: args.temperature ?? 0,
+        effort: args.effort,
+      }),
       response_format: {
         type: "json_schema",
         json_schema: { name: args.schemaName, schema: args.schema, strict: true },
@@ -99,28 +134,29 @@ export async function chatText(args: {
   messages: ChatMessage[]
   temperature?: number
   maxTokens?: number
+  effort?: Effort
   signal?: AbortSignal
 }): Promise<string> {
-  const cfg = aiConfig()
+  const { provider, model } = resolveModel(args.model)
+  if (provider === "anthropic") return anthropicText({ ...args, model })
+  const ep = endpointFor(provider)
   const res = await post(
-    `${cfg.baseUrl}/chat/completions`,
-    cfg.apiKey,
+    `${ep.baseUrl}/chat/completions`,
+    ep.apiKey,
     {
-      model: args.model,
+      model,
       messages: args.messages,
-      temperature: args.temperature ?? 0.3,
-      max_tokens: args.maxTokens ?? 800,
+      ...tuning(provider, model, {
+        maxTokens: args.maxTokens ?? 800,
+        temperature: args.temperature ?? 0.3,
+        effort: args.effort,
+      }),
     },
     args.signal,
   )
   const data = (await res.json()) as { choices?: { message?: { content?: string | null } }[] }
   return data.choices?.[0]?.message?.content ?? ""
 }
-
-export type StreamEvent =
-  | { type: "text"; delta: string }
-  | { type: "tool_call"; name: string; arguments: string }
-  | { type: "done"; finishReason: string | null }
 
 /** Streams text deltas, and reports tool calls once their arguments are complete. */
 export async function* streamChat(args: {
@@ -129,18 +165,28 @@ export async function* streamChat(args: {
   tools?: ToolDef[]
   temperature?: number
   maxTokens?: number
+  effort?: Effort
   signal?: AbortSignal
 }): AsyncGenerator<StreamEvent> {
+  const { provider, model } = resolveModel(args.model)
+  if (provider === "anthropic") {
+    yield* anthropicStream({ ...args, model })
+    return
+  }
   const cfg = aiConfig()
+  const ep = endpointFor(provider)
   const res = await post(
-    `${cfg.baseUrl}/chat/completions`,
-    cfg.apiKey,
+    `${ep.baseUrl}/chat/completions`,
+    ep.apiKey,
     {
-      model: args.model,
+      model,
       messages: args.messages,
       stream: true,
-      temperature: args.temperature ?? 0.2,
-      max_tokens: args.maxTokens ?? 900,
+      ...tuning(provider, model, {
+        maxTokens: args.maxTokens ?? 900,
+        temperature: args.temperature ?? 0.2,
+        effort: args.effort,
+      }),
       ...(args.tools?.length ? { tools: args.tools, tool_choice: "auto" } : {}),
     },
     args.signal,
@@ -169,6 +215,7 @@ export async function* streamChat(args: {
         choices?: {
           delta?: {
             content?: string | null
+            refusal?: string | null
             tool_calls?: { index?: number; function?: { name?: string; arguments?: string } }[]
           }
           finish_reason?: string | null
@@ -190,8 +237,12 @@ export async function* streamChat(args: {
         if (tc.function?.arguments) entry.arguments += tc.function.arguments
         toolCalls.set(idx, entry)
       }
+      if (delta?.refusal) finishReason = "refusal"
       if (choice.finish_reason) finishReason = choice.finish_reason
     }
+  }
+  if (finishReason === "refusal" || finishReason === "content_filter") {
+    yield { type: "refusal" }
   }
   for (const call of toolCalls.values()) {
     if (call.name) yield { type: "tool_call", name: call.name, arguments: call.arguments }
@@ -199,16 +250,46 @@ export async function* streamChat(args: {
   yield { type: "done", finishReason }
 }
 
+// ---------- Embeddings ----------
+
+function embeddingEndpoint() {
+  const cfg = aiConfig().embedding
+  const { provider, model } = resolveModel(cfg.model)
+  if (provider === "anthropic") {
+    throw new AIError(
+      "Anthropic has no embeddings API. Set EMBEDDING_MODEL to an Ollama, OpenAI or Gemini model.",
+    )
+  }
+  // A bare model name always uses EMBEDDING_BASE_URL (the bundled Ollama by default),
+  // even when AI_PROVIDER points chat elsewhere.
+  if (!cfg.model.startsWith(`${provider}:`)) {
+    return {
+      provider: "openai-compatible" as const,
+      model,
+      baseUrl: cfg.baseUrl,
+      apiKey: cfg.apiKey,
+    }
+  }
+  const ep = endpointFor(provider)
+  return { provider, model, baseUrl: ep.baseUrl, apiKey: ep.apiKey }
+}
+
 export async function embed(inputs: string[], signal?: AbortSignal): Promise<number[][]> {
   const cfg = aiConfig().embedding
+  const ep = embeddingEndpoint()
   const out: number[][] = []
   const batchSize = 16
   for (let i = 0; i < inputs.length; i += batchSize) {
     const batch = inputs.slice(i, i + batchSize)
     const res = await post(
-      `${cfg.baseUrl}/embeddings`,
-      cfg.apiKey,
-      { model: cfg.model, input: batch },
+      `${ep.baseUrl}/embeddings`,
+      ep.apiKey,
+      {
+        model: ep.model,
+        input: batch,
+        // Hosted models are larger by default; ask for the size the database stores.
+        ...(ep.provider !== "openai-compatible" ? { dimensions: cfg.dimensions } : {}),
+      },
       signal,
       120_000,
     )
@@ -228,11 +309,31 @@ export async function embed(inputs: string[], signal?: AbortSignal): Promise<num
   return out
 }
 
-/** Queries get the retrieval instruction. Documents are embedded as-is. */
+/** Queries get the retrieval instruction that Qwen3 embedding models expect. Documents are embedded as-is. */
 export async function embedQuery(text: string, signal?: AbortSignal): Promise<number[]> {
   const cfg = aiConfig().embedding
-  const input = cfg.queryInstruction ? `Instruct: ${cfg.queryInstruction}\nQuery: ${text}` : text
+  const useInstruction = cfg.queryInstruction && /qwen/i.test(cfg.model)
+  const input = useInstruction ? `Instruct: ${cfg.queryInstruction}\nQuery: ${text}` : text
   const [vector] = await embed([input], signal)
   if (!vector) throw new AIError("No embedding returned")
   return vector
+}
+
+// ---------- Discovery, for the dashboard's system status ----------
+
+/** Model ids a provider offers. Throws if the provider cannot be reached. */
+export async function listModels(provider: ProviderId, embeddings = false): Promise<string[]> {
+  if (provider === "anthropic") return anthropicModels()
+  const ep =
+    embeddings && provider === "openai-compatible"
+      ? { baseUrl: aiConfig().embedding.baseUrl, apiKey: aiConfig().embedding.apiKey }
+      : endpointFor(provider)
+  const res = await fetch(`${ep.baseUrl}/models`, {
+    headers: ep.apiKey ? { authorization: `Bearer ${ep.apiKey}` } : {},
+    signal: AbortSignal.timeout(5000),
+  })
+  if (!res.ok) throw new AIError(`HTTP ${res.status}`, res.status)
+  const data = (await res.json()) as { data?: { id: string }[] }
+  // Gemini returns ids like "models/gemini-2.5-flash".
+  return (data.data ?? []).map((m) => m.id.replace(/^models\//, ""))
 }

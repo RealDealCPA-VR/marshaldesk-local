@@ -21,14 +21,22 @@ const schema = z.object({
   password: z.string().min(8, "Passwords are at least 8 characters"),
 })
 
-export function SignInForm({ googleEnabled, next }: { googleEnabled: boolean; next: string }) {
+export function SignInForm({
+  googleEnabled,
+  next,
+  initialEmail = "",
+}: {
+  googleEnabled: boolean
+  next: string
+  initialEmail?: string
+}) {
   const router = useRouter()
   const [error, setError] = useState<string | null>(null)
   const [verifyEmail, setVerifyEmail] = useState<string | null>(null)
   const [resetting, setResetting] = useState(false)
   const form = useForm({
     resolver: zodResolver(schema),
-    defaultValues: { email: "", password: "" },
+    defaultValues: { email: initialEmail, password: "" },
   })
 
   async function onSubmit(values: z.infer<typeof schema>) {
@@ -128,7 +136,10 @@ export function SignInForm({ googleEnabled, next }: { googleEnabled: boolean; ne
       />
       <p className="mt-6 text-center text-sm text-muted-foreground">
         New here?{" "}
-        <Link href="/auth/sign-up" className="text-foreground underline underline-offset-4">
+        <Link
+          href={`/auth/sign-up${next !== "/dashboard" ? `?next=${encodeURIComponent(next)}${initialEmail ? `&email=${encodeURIComponent(initialEmail)}` : ""}` : ""}`}
+          className="text-foreground underline underline-offset-4"
+        >
           Create an account
         </Link>
       </p>

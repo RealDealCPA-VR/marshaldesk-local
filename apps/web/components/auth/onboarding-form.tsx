@@ -7,7 +7,7 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { client } from "@/lib/orpc/client"
 
-export function OnboardingForm() {
+export function OnboardingForm({ alternative = false }: { alternative?: boolean }) {
   const router = useRouter()
   const [name, setName] = useState("")
   const [pending, setPending] = useState(false)
@@ -31,7 +31,9 @@ export function OnboardingForm() {
   return (
     <form onSubmit={submit} className="space-y-6">
       <div className="space-y-1.5">
-        <h1 className="text-2xl font-semibold tracking-tight">Name your business</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">
+          {alternative ? "Or start your own workspace" : "Name your business"}
+        </h1>
         <p className="text-sm text-muted-foreground">
           Visitors see this name in the widget. You can change it later.
         </p>

@@ -43,6 +43,7 @@ export async function regenerateSuggestedQuestions(workspaceId: string) {
   if (chunks.length > 0) {
     const result = await chatJson<{ questions: string[] }>({
       model: aiConfig().models.suggest,
+      effort: aiConfig().effort.suggest,
       schemaName: "suggested_questions",
       schema: suggestedQuestionsSchema as unknown as Record<string, unknown>,
       maxTokens: 400,
